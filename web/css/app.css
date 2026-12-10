@@ -1,0 +1,125 @@
+/* FlexCast Escala — identidade visual FlexCast
+   Montserrat Bold (títulos) · Poppins Medium (subtítulos/botões) · Inter (texto)
+   Verde Flex #21A179 · Preto Profundo #111111 · Cinza Neutro #F4F4F4 · Branco #FFFFFF · Amarelo Destaque #FFD447
+   Fontes embutidas (SIL OFL, ver /static/fonts/LICENSE-*.txt). */
+@font-face { font-family: 'Montserrat'; font-weight: 700; font-display: swap; src: url('/static/fonts/montserrat-latin-700-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Poppins'; font-weight: 500; font-display: swap; src: url('/static/fonts/poppins-latin-500-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Poppins'; font-weight: 600; font-display: swap; src: url('/static/fonts/poppins-latin-600-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Inter'; font-weight: 400; font-display: swap; src: url('/static/fonts/inter-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Inter'; font-weight: 600; font-display: swap; src: url('/static/fonts/inter-latin-600-normal.woff2') format('woff2'); }
+
+:root {
+  --green: #21A179; --green-h: #26b888; --black: #111111; --gray: #F4F4F4; --white: #FFFFFF; --yellow: #FFD447;
+  --bg: #111111; --bg-2: #181818; --bg-3: #222222; --line: #2e2e2e; --text: #F4F4F4; --muted: #9a9a9a;
+  --red: #e5484d;
+  --f-title: 'Montserrat', 'Segoe UI', sans-serif;
+  --f-sub: 'Poppins', 'Segoe UI', sans-serif;
+  --f-body: 'Inter', 'Segoe UI', system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 var(--f-body); }
+h1, h2 { font-family: var(--f-title); font-weight: 700; margin: 0 0 12px; }
+h1 { font-size: 22px; } h2 { font-size: 17px; }
+h3 { font-family: var(--f-sub); font-weight: 500; color: var(--green); font-size: 12px; letter-spacing: .9px; text-transform: uppercase; margin: 18px 0 8px; }
+a { color: var(--green); }
+[hidden] { display: none !important; }
+
+.topbar { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+  padding: 10px 16px; background: #0b0b0b; border-bottom: 2px solid var(--green); }
+.brand { display: flex; align-items: center; gap: 10px; }
+.brand-logo { height: 30px; width: auto; display: block; }
+.brand-app { font-family: var(--f-title); font-weight: 700; font-size: 14px; letter-spacing: 3px; text-transform: uppercase;
+  color: var(--green); padding-left: 10px; border-left: 1px solid var(--line); }
+.tabs { display: flex; gap: 4px; flex: 1; overflow-x: auto; }
+.tabs a { font-family: var(--f-sub); font-weight: 500; color: var(--muted); text-decoration: none; padding: 6px 12px; border-radius: 999px; white-space: nowrap; }
+.tabs a.on { color: var(--black); background: var(--green); }
+.who { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+main { max-width: 1200px; margin: 0 auto; padding: 18px 16px 60px; }
+
+.btn { font-family: var(--f-sub); font-weight: 500; border: 0; border-radius: 8px; padding: 8px 14px; cursor: pointer;
+  background: var(--green); color: var(--black); font-size: 13px; }
+.btn:hover { background: var(--green-h); }
+.btn.ghost { background: transparent; color: var(--text); border: 1px solid var(--line); }
+.btn.ghost:hover { border-color: var(--green); }
+.btn.warn { background: var(--yellow); }
+.btn.danger { background: transparent; color: var(--red); border: 1px solid #5a2326; }
+.btn.sm { padding: 4px 10px; font-size: 12px; }
+.btn:disabled { opacity: .5; cursor: default; }
+input, select, textarea { font: inherit; color: var(--text); background: var(--bg-3); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; max-width: 100%; }
+input:focus, select:focus, textarea:focus { outline: 2px solid var(--green); outline-offset: -1px; }
+label { display: block; color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+.field { margin-bottom: 12px; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.grow { flex: 1; }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+
+.toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
+.toolbar .sp { flex: 1; }
+.sync { font-size: 12px; color: var(--muted); margin-bottom: 14px; }
+.sync.err { color: var(--yellow); }
+
+.layout { display: grid; grid-template-columns: 1fr 300px; gap: 18px; align-items: start; }
+@media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+
+.card { background: var(--bg-2); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 10px; }
+.card.cancel { opacity: .55; }
+.card.cancel .hora, .card.cancel .cliente { text-decoration: line-through; }
+.card.falta { border-left: 4px solid var(--yellow); }
+.card.ok { border-left: 4px solid var(--green); }
+.card.sug { border-left: 4px dashed var(--green); }
+.card-top { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+.hora { font-family: var(--f-title); font-weight: 700; font-size: 18px; }
+.sala { font-family: var(--f-sub); font-weight: 500; color: var(--green); }
+.cliente { font-weight: 600; }
+.det { color: var(--muted); font-size: 13px; margin-top: 4px; white-space: pre-line; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.chip { font-family: var(--f-sub); font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--bg-3); border: 1px solid var(--line); }
+.chip.g { background: rgba(33,161,121,.15); border-color: var(--green); color: var(--green); }
+.chip.y { background: rgba(255,212,71,.12); border-color: var(--yellow); color: var(--yellow); }
+.chip.r { border-color: var(--red); color: var(--red); }
+.ops { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.op { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.op select { min-width: 220px; }
+.avisos { color: var(--yellow); font-size: 12px; margin-top: 6px; }
+details.mais summary { cursor: pointer; color: var(--muted); font-size: 12px; margin-top: 8px; }
+
+.side .pessoa { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.side .pessoa:last-child { border-bottom: 0; }
+.bar { height: 6px; background: var(--bg-3); border-radius: 3px; overflow: hidden; margin-top: 4px; }
+.bar i { display: block; height: 100%; background: var(--green); }
+
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+th { font-family: var(--f-sub); font-weight: 500; color: var(--muted); font-size: 12px; }
+.tablewrap { overflow-x: auto; }
+
+.semana .dia { display: grid; grid-template-columns: 90px 1fr; gap: 8px; align-items: start; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.semana .jan { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; flex-wrap: wrap; }
+.semana input[type=time] { width: 110px; }
+
+.login { max-width: 360px; margin: 10vh auto; text-align: center; }
+.login img { height: 56px; margin-bottom: 8px; }
+.login form { text-align: left; margin-top: 20px; }
+.login input { width: 100%; }
+.erro { color: var(--red); font-size: 13px; min-height: 18px; }
+
+.dia-titulo { font-family: var(--f-sub); font-weight: 600; margin: 18px 0 8px; color: var(--gray); }
+.vazio { color: var(--muted); padding: 30px 0; text-align: center; }
+
+.modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,.65); display: flex; align-items: center; justify-content: center; z-index: 20; padding: 16px; }
+.modal { background: var(--bg-2); border: 1px solid var(--line); border-radius: 12px; padding: 18px; width: 100%; max-width: 460px; max-height: 90vh; overflow: auto; }
+.modal input, .modal select, .modal textarea { width: 100%; }
+
+.toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--bg-3); border: 1px solid var(--green);
+  padding: 10px 16px; border-radius: 10px; z-index: 30; max-width: calc(100% - 32px); }
+.toast.err { border-color: var(--red); }
+
+@media (max-width: 600px) {
+  .topbar { gap: 8px; }
+  .tabs { order: 3; flex-basis: 100%; }
+  .op select { min-width: 0; flex: 1; }
+  .hora { font-size: 16px; }
+  .semana .dia { grid-template-columns: 64px 1fr; }
+  .semana input[type=time] { width: 96px; }
+}

@@ -1,0 +1,147 @@
+"""Modelos e sessão do banco (SQLite local ou Postgres na nuvem)."""
+from datetime import datetime
+from contextlib import contextmanager
+
+from sqlalchemy import (Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint,
+                        create_engine, event)
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
+
+from .config import DATABASE_URL
+
+_kw = {"connect_args": {"check_same_thread": False}} if DATABASE_URL.startswith("sqlite") else {"pool_pre_ping": True}
+engine = create_engine(DATABASE_URL, **_kw)
+
+if DATABASE_URL.startswith("sqlite"):
+    @event.listens_for(engine, "connect")
+    def _fk_on(conn, _):
+        cur = conn.cursor()
+        cur.execute("PRAGMA foreign_keys=ON")
+        cur.execute("PRAGMA journal_mode=WAL")
+        cur.close()
+
+SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+def agora() -> datetime:
+    from .config import TZ
+    return datetime.now(TZ).replace(tzinfo=None, microsecond=0)
+
+
+class Usuario(Base):
+    __tablename__ = "usuarios"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    nome: Mapped[str] = mapped_column(String(120))
+    email: Mapped[str] = mapped_column(String(200), unique=True, index=True)
+    senha_hash: Mapped[str] = mapped_column(String(300))
+    papel: Mapped[str] = mapped_column(String(20), default="operador")  # chefe | operador
+    opera: Mapped[bool] = mapped_column(Boolean, default=True)  # entra na escala (o chefe também pode operar)
+    nivel: Mapped[int] = mapped_column(Integer, default=1)  # 1 iniciante · 2 pleno · 3 sênior
+    telefone: Mapped[str] = mapped_column(String(40), default="")
+    ativo: Mapped[bool] = mapped_column(Boolean, default=True)
+    criado_em: Mapped[datetime] = mapped_column(DateTime, default=agora)
+
+
+class DisponibilidadeSemanal(Base):
+    """Janela fixa da semana (ex.: seg 08:00–14:00)."""
+    __tablename__ = "disponibilidade_semanal"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    usuario_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id", ondelete="CASCADE"), index=True)
+    dia_semana: Mapped[int] = mapped_column(Integer)  # 0 = segunda … 6 = domingo
+    inicio: Mapped[str] = mapped_column(String(5))  # HH:MM
+    fim: Mapped[str] = mapped_column(String(5))
+
+
+class Excecao(Base):
+    """Exceção de um dia: folga/indisponível (o dia todo ou um horário) ou disponibilidade extra."""
+    __tablename__ = "excecoes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    usuario_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id", ondelete="CASCADE"), index=True)
+    data: Mapped[str] = mapped_column(String(10), index=True)  # YYYY-MM-DD
+    disponivel: Mapped[bool] = mapped_column(Boolean, default=False)
+    inicio: Mapped[str] = mapped_column(String(5), default="")  # vazio = dia todo
+    fim: Mapped[str] = mapped_column(String(5), default="")
+    motivo: Mapped[str] = mapped_column(String(200), default="")
+
+
+class Agendamento(Base):
+    __tablename__ = "agendamentos"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    origem: Mapped[str] = mapped_column(String(20), default="manual")  # conexa | manual
+    conexa_id: Mapped[int | None] = mapped_column(Integer, unique=True, nullable=True)
+    sala_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    sala_nome: Mapped[str] = mapped_column(String(120), default="")
+    cliente_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    cliente_nome: Mapped[str] = mapped_column(String(200), default="")
+    inicio: Mapped[datetime] = mapped_column(DateTime, index=True)  # horário local do estúdio
+    fim: Mapped[datetime] = mapped_column(DateTime)
+    status_conexa: Mapped[str] = mapped_column(String(40), default="")
+    cancelado: Mapped[bool] = mapped_column(Boolean, default=False)
+    tipo: Mapped[str] = mapped_column(String(80), default="")
+    pessoas: Mapped[str] = mapped_column(String(120), default="")
+    observacoes: Mapped[str] = mapped_column(Text, default="")
+    nivel_exigido: Mapped[int] = mapped_column(Integer, default=1)
+    nivel_manual: Mapped[bool] = mapped_column(Boolean, default=False)  # chefe fixou o nível
+    operadores_necessarios: Mapped[int] = mapped_column(Integer, default=1)
+    nota_chefe: Mapped[str] = mapped_column(Text, default="")
+    atualizado_em: Mapped[datetime] = mapped_column(DateTime, default=agora, onupdate=agora)
+
+    atribuicoes: Mapped[list["Atribuicao"]] = relationship(
+        back_populates="agendamento", cascade="all, delete-orphan", lazy="selectin")
+
+
+class Atribuicao(Base):
+    __tablename__ = "atribuicoes"
+    __table_args__ = (UniqueConstraint("agendamento_id", "operador_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    agendamento_id: Mapped[int] = mapped_column(ForeignKey("agendamentos.id", ondelete="CASCADE"), index=True)
+    operador_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id", ondelete="CASCADE"), index=True)
+    estado: Mapped[str] = mapped_column(String(20), default="sugerida")  # sugerida | confirmada
+    origem: Mapped[str] = mapped_column(String(20), default="manual")  # automatica | manual
+    ciente_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    criado_em: Mapped[datetime] = mapped_column(DateTime, default=agora)
+
+    agendamento: Mapped[Agendamento] = relationship(back_populates="atribuicoes")
+    operador: Mapped[Usuario] = relationship(lazy="joined")
+
+
+class Cliente(Base):
+    """Cache de nomes de clientes do Conexa (evita estourar o limite de 60 req/min)."""
+    __tablename__ = "clientes"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    nome: Mapped[str] = mapped_column(String(200), default="")
+    atualizado_em: Mapped[datetime] = mapped_column(DateTime, default=agora)
+
+
+class Ajuste(Base):
+    __tablename__ = "ajustes"
+    chave: Mapped[str] = mapped_column(String(80), primary_key=True)
+    valor: Mapped[str] = mapped_column(Text, default="")
+
+
+class Historico(Base):
+    __tablename__ = "historico"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    quando: Mapped[datetime] = mapped_column(DateTime, default=agora, index=True)
+    usuario_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    texto: Mapped[str] = mapped_column(Text)
+
+
+def criar_tabelas():
+    Base.metadata.create_all(engine)
+
+
+@contextmanager
+def sessao():
+    s = SessionLocal()
+    try:
+        yield s
+        s.commit()
+    except Exception:
+        s.rollback()
+        raise
+    finally:
+        s.close()

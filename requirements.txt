@@ -1,0 +1,7 @@
+fastapi==0.166.0
+uvicorn[standard]==0.56.0
+sqlalchemy==2.1.10
+httpx==0.29.0
+itsdangerous==2.2.0
+tzdata==2026.6
+psycopg[binary]==3.3.10

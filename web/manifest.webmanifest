@@ -1,0 +1,9 @@
+{
+  "name": "FlexCast Escala",
+  "short_name": "Escala",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#111111",
+  "theme_color": "#111111",
+  "icons": [{"src": "/static/img/icone-flexcast.png", "sizes": "207x256", "type": "image/png"}]
+}

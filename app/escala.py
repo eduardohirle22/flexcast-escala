@@ -1,0 +1,198 @@
+"""Disponibilidade dos operadores e distribuição automática das gravações.
+
+Regras da sugestão (passo 8 do mapeamento: a disponibilidade é automática, o chefe decide):
+- o operador precisa estar disponível de (início − preparação) até (fim + pós-gravação);
+- não pode ter outra gravação que se sobreponha a essa janela;
+- o nível dele precisa ser ≥ ao nível exigido pela gravação (lives/transmissões pedem mais);
+- entre os aptos, ganha quem segue no mesmo estúdio logo antes/depois (menos troca de operador),
+  depois quem tem menos horas no dia, quem tem o nível mais próximo do exigido (guarda os
+  seniores para o que é difícil) e quem tem menos horas na semana.
+"""
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+
+from sqlalchemy import select
+
+from . import ajustes
+from .db import Agendamento, Atribuicao, DisponibilidadeSemanal, Excecao, Historico, Usuario, sessao
+
+
+def _hm(d: date, hhmm: str) -> datetime:
+    h, m = (int(x) for x in hhmm.split(":"))
+    if h == 24:
+        return datetime.combine(d, datetime.min.time()) + timedelta(days=1)
+    return datetime.combine(d, datetime.min.time()).replace(hour=h, minute=m)
+
+
+def _subtrair(janelas, ini, fim):
+    out = []
+    for a, b in janelas:
+        if fim <= a or ini >= b:
+            out.append((a, b))
+            continue
+        if a < ini:
+            out.append((a, ini))
+        if fim < b:
+            out.append((fim, b))
+    return out
+
+
+def janelas_do_dia(s, usuario_id: int, dia: date) -> list[tuple[datetime, datetime]]:
+    """Janelas de disponibilidade: semana padrão, com as exceções do dia aplicadas por cima."""
+    semanais = s.scalars(select(DisponibilidadeSemanal).where(
+        DisponibilidadeSemanal.usuario_id == usuario_id,
+        DisponibilidadeSemanal.dia_semana == dia.weekday())).all()
+    janelas = [(_hm(dia, j.inicio), _hm(dia, j.fim)) for j in semanais]
+    excecoes = s.scalars(select(Excecao).where(
+        Excecao.usuario_id == usuario_id, Excecao.data == dia.isoformat())).all()
+    for e in excecoes:
+        if not e.disponivel:
+            if not e.inicio:
+                return []  # folga o dia todo
+            janelas = _subtrair(janelas, _hm(dia, e.inicio), _hm(dia, e.fim))
+    for e in excecoes:
+        if e.disponivel and e.inicio:
+            janelas.append((_hm(dia, e.inicio), _hm(dia, e.fim)))
+    janelas.sort()
+    unidas: list[tuple[datetime, datetime]] = []
+    for a, b in janelas:
+        if unidas and a <= unidas[-1][1]:
+            unidas[-1] = (unidas[-1][0], max(b, unidas[-1][1]))
+        else:
+            unidas.append((a, b))
+    return unidas
+
+
+@dataclass
+class Situacao:
+    """Fotografia de um dia para decidir/explicar a escala."""
+    dia: date
+    folga_antes: timedelta
+    folga_depois: timedelta
+    operadores: list[Usuario]
+    janelas: dict[int, list] = field(default_factory=dict)
+    ocupacao: dict[int, list] = field(default_factory=dict)  # operador → [(ini, fim, agendamento_id, sala)]
+    minutos_semana: dict[int, int] = field(default_factory=dict)
+
+    def janela_trabalho(self, ag: Agendamento):
+        return ag.inicio - self.folga_antes, ag.fim + self.folga_depois
+
+    def motivo_inapto(self, op: Usuario, ag: Agendamento) -> str | None:
+        ini, fim = self.janela_trabalho(ag)
+        if op.nivel < ag.nivel_exigido:
+            return f"nível {op.nivel} < {ag.nivel_exigido}"
+        if not any(a <= ini and fim <= b for a, b in self.janelas.get(op.id, [])):
+            return "fora da disponibilidade"
+        for o_ini, o_fim, ag_id, _ in self.ocupacao.get(op.id, []):
+            if ag_id != ag.id and o_ini < fim and ini < o_fim:
+                return "já escalado no horário"
+        return None
+
+    def minutos_dia(self, op_id: int) -> int:
+        return sum(int((f - i).total_seconds() // 60) for i, f, _, _ in self.ocupacao.get(op_id, []))
+
+    def emendado(self, op_id: int, ag: Agendamento) -> bool:
+        for o_ini, o_fim, ag_id, sala in self.ocupacao.get(op_id, []):
+            ini, fim = self.janela_trabalho(ag)
+            if sala == ag.sala_nome and (abs((o_fim - ini).total_seconds()) <= 3600 * 1.5
+                                          or abs((fim - o_ini).total_seconds()) <= 3600 * 1.5):
+                return True
+        return False
+
+    def ocupar(self, op_id: int, ag: Agendamento):
+        ini, fim = self.janela_trabalho(ag)
+        self.ocupacao.setdefault(op_id, []).append((ini, fim, ag.id, ag.sala_nome))
+
+
+def montar_situacao(s, dia: date) -> Situacao:
+    ops = s.scalars(select(Usuario).where(Usuario.ativo.is_(True), Usuario.opera.is_(True))
+                    .order_by(Usuario.nome)).all()
+    sit = Situacao(dia, timedelta(minutes=ajustes.ler_int("folga_antes_min")),
+                   timedelta(minutes=ajustes.ler_int("folga_depois_min")), list(ops))
+    for op in ops:
+        sit.janelas[op.id] = janelas_do_dia(s, op.id, dia)
+    ini_dia = datetime.combine(dia, datetime.min.time())
+    for ag in agendamentos_do_periodo(s, ini_dia, ini_dia + timedelta(days=1)):
+        for at in ag.atribuicoes:
+            sit.ocupar(at.operador_id, ag)
+    seg = ini_dia - timedelta(days=dia.weekday())
+    for ag in agendamentos_do_periodo(s, seg, seg + timedelta(days=7)):
+        for at in ag.atribuicoes:
+            sit.minutos_semana[at.operador_id] = sit.minutos_semana.get(at.operador_id, 0) + \
+                int((ag.fim - ag.inicio).total_seconds() // 60)
+    return sit
+
+
+def agendamentos_do_periodo(s, de: datetime, ate: datetime, incluir_cancelados=False):
+    q = select(Agendamento).where(Agendamento.inicio >= de, Agendamento.inicio < ate)
+    if not incluir_cancelados:
+        q = q.where(Agendamento.cancelado.is_(False))
+    return s.scalars(q.order_by(Agendamento.inicio, Agendamento.sala_nome)).all()
+
+
+def candidatos(sit: Situacao, ag: Agendamento) -> list[dict]:
+    """Todos os operadores com a indicação de aptidão e a ordem de preferência."""
+    out = []
+    for op in sit.operadores:
+        motivo = sit.motivo_inapto(op, ag)
+        chave = (not sit.emendado(op.id, ag), sit.minutos_dia(op.id), abs(op.nivel - ag.nivel_exigido),
+                 sit.minutos_semana.get(op.id, 0), op.nome)
+        out.append({"op": op, "apto": motivo is None, "motivo": motivo or "", "chave": chave})
+    out.sort(key=lambda c: (not c["apto"], c["chave"]))
+    return out
+
+
+def distribuir_dia(dia: date, usuario_id: int | None = None, refazer_sugestoes=False) -> dict:
+    """Preenche as gravações sem operador suficiente. Devolve o que foi atribuído e o que ficou sem ninguém."""
+    modo = ajustes.ler("modo_distribuicao")
+    estado = "confirmada" if modo == "automatico" else "sugerida"
+    atribuidos, sem_operador = [], []
+    with sessao() as s:
+        ini_dia = datetime.combine(dia, datetime.min.time())
+        ags = agendamentos_do_periodo(s, ini_dia, ini_dia + timedelta(days=1))
+        if refazer_sugestoes:
+            for ag in ags:
+                for at in list(ag.atribuicoes):
+                    if at.estado == "sugerida":
+                        ag.atribuicoes.remove(at)
+            s.flush()
+        sit = montar_situacao(s, dia)
+        # mais difíceis primeiro (menos gente apta), depois pela hora
+        pendentes = [ag for ag in ags if len(ag.atribuicoes) < ag.operadores_necessarios]
+        pendentes.sort(key=lambda ag: (-ag.nivel_exigido, ag.inicio))
+        for ag in pendentes:
+            faltam = ag.operadores_necessarios - len(ag.atribuicoes)
+            ja = {at.operador_id for at in ag.atribuicoes}
+            for c in candidatos(sit, ag):
+                if faltam == 0:
+                    break
+                if not c["apto"] or c["op"].id in ja:
+                    continue
+                ag.atribuicoes.append(Atribuicao(operador_id=c["op"].id, estado=estado, origem="automatica"))
+                sit.ocupar(c["op"].id, ag)
+                sit.minutos_semana[c["op"].id] = sit.minutos_semana.get(c["op"].id, 0) + \
+                    int((ag.fim - ag.inicio).total_seconds() // 60)
+                atribuidos.append({"agendamento_id": ag.id, "operador": c["op"].nome})
+                faltam -= 1
+            if faltam:
+                sem_operador.append({"agendamento_id": ag.id, "sala": ag.sala_nome,
+                                     "inicio": ag.inicio.isoformat(), "cliente": ag.cliente_nome})
+        if atribuidos or sem_operador:
+            s.add(Historico(usuario_id=usuario_id, texto=(
+                f"Distribuição automática {dia:%d/%m}: {len(atribuidos)} atribuída(s) ({estado}), "
+                f"{len(sem_operador)} sem operador disponível")))
+    return {"atribuidos": atribuidos, "sem_operador": sem_operador, "estado": estado}
+
+
+def conflitos(s, ag: Agendamento, sit: Situacao) -> list[str]:
+    """Avisos para o chefe sobre operadores já escalados (horário mudou, folga lançada etc.)."""
+    avisos = []
+    for at in ag.atribuicoes:
+        op = next((o for o in sit.operadores if o.id == at.operador_id), None)
+        if op is None:
+            avisos.append(f"{at.operador.nome} não está ativo na escala")
+            continue
+        m = sit.motivo_inapto(op, ag)
+        if m:
+            avisos.append(f"{op.nome}: {m}")
+    return avisos
