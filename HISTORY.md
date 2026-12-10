@@ -22,3 +22,10 @@ Seguindo o runbook, app interno sem superfície externa: DNS split-horizon no pf
 ## ADR-005 · Visual FlexCast (10/12/2026)
 Por decisão do Eduardo, o app usa a identidade visual da FlexCast (não o guia de design BR.Offices), com fontes
 embutidas — sem dependência do Google Fonts.
+
+## ADR-006 · Leitura direta da API do Conexa enquanto o gwapi não sai (10/12/2026)
+Por decisão do Eduardo, o app passa a ler o Conexa direto pela API v2, com token (`CONEXA_FONTE=api`), para entrar
+em uso sem esperar o grant do gwapi. **Desvio consciente do runbook §7.1** ("nenhum sistema acessa direto"): avisar o
+Alexandre. Mitigações: token só no `.env` do servidor (nunca em tela, log ou banco); só leitura de reservas das 4
+salas-estúdio e nome do cliente; e-mails/telefones das observações mascarados; respeito ao limite de 60 req/min.
+A troca para o gwapi é só de configuração (`CONEXA_FONTE=gwapi` + `GWAPI_*`), sem mudança de código.

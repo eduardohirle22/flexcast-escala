@@ -25,7 +25,7 @@ async def ciclo_sincronizacao():
     await asyncio.sleep(3)
     while True:
         try:
-            if ajustes.gwapi_configurado():
+            if ajustes.fonte_configurada():
                 r = await conexa.sincronizar()
                 if r.get("ok") and ajustes.ler("distribuir_ao_sincronizar") == "1":
                     await asyncio.to_thread(distribuir_proximos_dias)
@@ -45,8 +45,8 @@ async def ciclo_de_vida(_app):
     criar_tabelas()
     if not auth.configurado():
         log.warning("Keycloak não configurado (OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET): ninguém consegue entrar.")
-    if not ajustes.gwapi_configurado():
-        log.warning("gwapi não configurado (GWAPI_BASE_URL, GWAPI_CLIENT, GWAPI_SECRET_HEX): sem leitura do Conexa.")
+    if not ajustes.fonte_configurada():
+        log.warning("Leitura do Conexa não configurada (gwapi: GWAPI_*; direto: CONEXA_BASE_URL e CONEXA_TOKEN).")
     tarefa = None if SYNC_DESLIGADO else asyncio.create_task(ciclo_sincronizacao())
     yield
     if tarefa:

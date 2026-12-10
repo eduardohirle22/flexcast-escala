@@ -25,12 +25,16 @@ BRANCH=$(git rev-parse --abbrev-ref HEAD); SHA=$(git rev-parse HEAD)
 
 # 2) pré-checagem: variáveis obrigatórias, permissão do arquivo, segredos hex
 faltando=()
+# fonte das reservas: api (token direto no Conexa) ou gwapi (padrão da casa)
+FONTE=$(grep -E '^CONEXA_FONTE=' "$ENV_FILE" | cut -d= -f2 | cut -d' ' -f1 || true)
+if [[ "${FONTE:-gwapi}" == "api" ]]; then FONTE_VARS="CONEXA_BASE_URL CONEXA_TOKEN"; HEX_VARS="SECRET_KEY"
+else FONTE_VARS="GWAPI_BASE_URL GWAPI_CLIENT GWAPI_SECRET_HEX"; HEX_VARS="SECRET_KEY GWAPI_SECRET_HEX"; fi
 for v in ENVIRONMENT ENV_SLUG APP_HTTP_PORT APP_URL DATABASE_URL SECRET_KEY OIDC_ISSUER OIDC_CLIENT_ID \
-         OIDC_CLIENT_SECRET GWAPI_BASE_URL GWAPI_CLIENT GWAPI_SECRET_HEX; do
+         OIDC_CLIENT_SECRET $FONTE_VARS; do
   grep -Eq "^${v}=.+" "$ENV_FILE" || faltando+=("$v")
 done
 (( ${#faltando[@]} == 0 )) || { echo "faltando em $ENV_FILE: ${faltando[*]}" >&2; exit 1; }
-for v in SECRET_KEY GWAPI_SECRET_HEX; do
+for v in $HEX_VARS; do
   grep -Eq "^${v}=[0-9a-f]{48,}$" "$ENV_FILE" || { echo "$v precisa ser hex (openssl rand -hex 32)" >&2; exit 1; }
 done
 chmod 600 "$ENV_FILE"

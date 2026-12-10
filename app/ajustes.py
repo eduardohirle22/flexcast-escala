@@ -1,7 +1,8 @@
 """Ajustes operacionais editáveis pelo chefe (guardados no banco). Segredos NÃO ficam aqui: vêm do ambiente."""
 import json
 
-from .config import GWAPI_BASE_URL, GWAPI_CLIENT, GWAPI_OP_CLIENTE, GWAPI_OP_RESERVAS, GWAPI_SECRET_HEX
+from .config import (CONEXA_BASE_URL, CONEXA_FONTE, CONEXA_TOKEN, GWAPI_BASE_URL, GWAPI_CLIENT, GWAPI_OP_CLIENTE,
+                     GWAPI_OP_RESERVAS, GWAPI_SECRET_HEX)
 from .db import Ajuste, sessao
 
 PADROES: dict[str, str] = {
@@ -45,10 +46,17 @@ def gwapi_configurado() -> bool:
     return bool(GWAPI_BASE_URL and GWAPI_CLIENT and GWAPI_SECRET_HEX)
 
 
+def fonte_configurada() -> bool:
+    """A fonte escolhida em CONEXA_FONTE tem o que precisa para ler as reservas."""
+    return gwapi_configurado() if CONEXA_FONTE == "gwapi" else bool(CONEXA_BASE_URL and CONEXA_TOKEN)
+
+
 def todos_publicos() -> dict:
     out = {k: ler(k) for k in PADROES}
     out["gwapi"] = {"configurado": gwapi_configurado(), "base_url": GWAPI_BASE_URL, "cliente": GWAPI_CLIENT,
                     "op_reservas": GWAPI_OP_RESERVAS, "op_cliente": GWAPI_OP_CLIENTE}
+    out["fonte"] = {"tipo": CONEXA_FONTE, "configurado": fonte_configurada(),
+                    "conexa_base_url": CONEXA_BASE_URL}  # o token nunca sai do servidor
     return out
 
 

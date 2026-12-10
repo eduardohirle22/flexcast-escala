@@ -24,7 +24,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 import mock_gwapi  # noqa: E402
 import mock_keycloak  # noqa: E402
-from app import auth, conexa, escala, gwapi  # noqa: E402
+from app import ajustes, auth, conexa, escala, gwapi  # noqa: E402
 from app.db import Usuario, agora, sessao  # noqa: E402
 from app.main import app  # noqa: E402
 
@@ -380,3 +380,71 @@ def test_customer_name_na_linha_dispensa_segunda_operacao(chefe):
     assert not any(c["slug"] == mock_gwapi.OP_CLIENTE and "999999" in c["corpo"] for c in mock_gwapi.chamadas)
     ag = chefe.get(f"/api/agenda?data={HOJE + timedelta(days=4)}").json()["agendamentos"]
     assert any(a["conexa_id"] == 901 and a["cliente"] == "Cliente Zeta" for a in ag)
+
+
+# ------------------------------------------------------------------ Conexa direto (CONEXA_FONTE=api)
+@pytest.fixture
+def fonte_api(monkeypatch):
+    import mock_conexa_api
+    from app import conexa_api
+    monkeypatch.setattr(conexa, "CONEXA_FONTE", "api")
+    monkeypatch.setattr(ajustes, "CONEXA_FONTE", "api")
+    monkeypatch.setattr(conexa_api, "CONEXA_BASE_URL", "http://conexa.teste/index.php/api/v2")
+    monkeypatch.setattr(conexa_api, "CONEXA_TOKEN", mock_conexa_api.TOKEN)
+    monkeypatch.setattr(conexa, "TRANSPORTE_TESTE", httpx.ASGITransport(app=mock_conexa_api.app))
+    monkeypatch.setattr(conexa_api.asyncio, "sleep", _sem_espera)
+    mock_conexa_api.chamadas.clear()
+    return mock_conexa_api
+
+
+def test_conexa_direto_pagina_e_grava(chefe, fonte_api, monkeypatch):
+    from app import conexa_api
+    monkeypatch.setattr(conexa_api, "LIMITE", 3)  # força várias páginas
+    with sessao() as s:  # esquece os nomes em cache para provar que a API de clientes é chamada
+        from app.db import Cliente
+        s.query(Cliente).delete()
+    r = chefe.post("/api/conexa/sincronizar").json()
+    assert r["ok"], r
+    paginas = [c for c in fonte_api.chamadas if c["caminho"] == "bookings"]
+    assert len(paginas) >= 2 and all(c["limit"] == "3" for c in paginas)
+    assert paginas[0]["roomId[]"] == "2130,2138,2139,2140"
+    assert any(c["caminho"].startswith("customer/") for c in fonte_api.chamadas)
+    ag = {a["conexa_id"]: a for a in chefe.get(f"/api/agenda?data={HOJE}").json()["agendamentos"]}
+    assert ag[877]["sala"] == "Studio HexaCast (6 pessoas)" and ag[877]["cliente"] == "Cliente Beta"
+    assert ag[848]["cancelado"] is True
+    assert chefe.get("/api/config").json()["fonte"]["tipo"] == "api"
+    assert fonte_api.TOKEN not in str(chefe.get("/api/config").json())
+
+
+def test_conexa_direto_retenta_429_e_5xx(chefe, fonte_api):
+    fonte_api.falhas[:] = [429, 502]
+    assert chefe.post("/api/conexa/sincronizar").json()["ok"]
+    assert len([c for c in fonte_api.chamadas if c["caminho"] == "bookings"]) >= 3
+
+
+def test_conexa_direto_token_errado(chefe, fonte_api, monkeypatch):
+    from app import conexa_api
+    monkeypatch.setattr(conexa_api, "CONEXA_TOKEN", "token-velho")
+    r = chefe.post("/api/conexa/sincronizar").json()
+    assert not r["ok"] and "401" in r["erro"] and "CONEXA_TOKEN" in r["erro"] and "token-velho" not in r["erro"]
+    # e nada foi marcado como cancelado por causa do erro
+    ag = chefe.get(f"/api/agenda?data={HOJE}").json()["agendamentos"]
+    assert any(not a["cancelado"] for a in ag)
+
+
+@pytest.mark.parametrize("fonte,faltando", [("api", "CONEXA_TOKEN"), ("gwapi", "GWAPI_SECRET_HEX")])
+def test_hml_exige_segredos_da_fonte_escolhida(fonte, faltando, tmp_path):
+    import subprocess
+    env = {**os.environ, "ENVIRONMENT": "HML", "ESCALA_DATA_DIR": str(tmp_path), "APP_URL": "https://escala.teste",
+           "DATABASE_URL": "sqlite:///x.db", "SECRET_KEY": "b" * 64, "CONEXA_FONTE": fonte,
+           "CONEXA_BASE_URL": "https://x.conexa.app/index.php/api/v2", "CONEXA_TOKEN": "t"}
+    env.pop(faltando, None)
+    raiz = Path(__file__).resolve().parent.parent
+    r = subprocess.run([sys.executable, "-c", "import app.config"], env=env, capture_output=True, text=True, cwd=raiz)
+    assert r.returncode != 0 and faltando in r.stderr
+    if fonte == "api":  # com a fonte direta, o gwapi não é exigido
+        for n in ("GWAPI_BASE_URL", "GWAPI_CLIENT", "GWAPI_SECRET_HEX"):
+            env.pop(n, None)
+        env["CONEXA_TOKEN"] = "t"
+        ok = subprocess.run([sys.executable, "-c", "import app.config"], env=env, capture_output=True, text=True, cwd=raiz)
+        assert ok.returncode == 0, ok.stderr

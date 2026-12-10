@@ -24,8 +24,9 @@ Gravações fora do Conexa (eventos do prédio, demandas internas, externas) sã
 
 ## Padrões BR.Offices seguidos
 
-- **Dados do Conexa só pelo gwapi** (HMAC-SHA256, operações nomeadas) — nunca acesso direto ao banco ou à API.
-  Módulo `app/gwapi.py`; pedido de acesso em [docs/solicitacao-gwapi.md](docs/solicitacao-gwapi.md).
+- **Dados do Conexa pelo gwapi** (HMAC-SHA256, operações nomeadas), módulo `app/gwapi.py`; pedido de acesso em
+  [docs/solicitacao-gwapi.md](docs/solicitacao-gwapi.md). Enquanto o grant não sai, o app lê **direto da API v2 do
+  Conexa** com token (`CONEXA_FONTE=api`, `app/conexa_api.py`) — desvio registrado no ADR-006.
 - **Login pelo Keycloak** (BR Conecta, realm `brconnecta`), Authorization Code + PKCE S256 com client confidencial;
   sem senhas locais. Papéis `escala:chefe` / `escala:operador` por grupo. Ver [docs/keycloak.md](docs/keycloak.md).
 - **Hospedagem no appstack** (Docker, Caddy próprio, HAProxy com TLS, banco próprio no PG18 central), só VPN/LAN.

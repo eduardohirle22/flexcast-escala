@@ -56,12 +56,22 @@ GWAPI_OP_CLIENTE = os.environ.get("GWAPI_OP_CLIENTE", "conexa.cliente_nome")
 GWAPI_OP_CLIENTE_VERSAO = int(os.environ.get("GWAPI_OP_CLIENTE_VERSAO", "1"))
 GWAPI_MAX_ROWS = int(os.environ.get("GWAPI_MAX_ROWS", "500"))  # maxRows combinado no onboarding
 
+# ---------------------------------------------------------------- Conexa direto (alternativa ao gwapi, ADR-006)
+CONEXA_BASE_URL = os.environ.get("CONEXA_BASE_URL", "").rstrip("/")  # https://SUBDOMINIO.conexa.app/index.php/api/v2
+CONEXA_TOKEN = os.environ.get("CONEXA_TOKEN", "")
+# De onde vêm as reservas: "gwapi" (padrão da casa) ou "api" (token direto no Conexa).
+CONEXA_FONTE = os.environ.get("CONEXA_FONTE", "gwapi" if GWAPI_SECRET_HEX else ("api" if CONEXA_TOKEN else "gwapi")).lower()
+if CONEXA_FONTE not in ("gwapi", "api"):
+    raise SystemExit(f"CONEXA_FONTE inválido: {CONEXA_FONTE!r} (use gwapi ou api)")
+
 TZ = ZoneInfo(os.environ.get("TZ_ESTUDIO", "America/Sao_Paulo"))
 SYNC_DESLIGADO = os.environ.get("SYNC_DESLIGADO", "0") == "1"
 
 if AMBIENTE != "DEV":
-    _faltando = [n for n in ("DATABASE_URL", "APP_URL", "OIDC_ISSUER", "OIDC_CLIENT_SECRET", "GWAPI_BASE_URL",
-                             "GWAPI_CLIENT", "GWAPI_SECRET_HEX") if not os.environ.get(n)]
+    _fonte = (("GWAPI_BASE_URL", "GWAPI_CLIENT", "GWAPI_SECRET_HEX") if CONEXA_FONTE == "gwapi"
+              else ("CONEXA_BASE_URL", "CONEXA_TOKEN"))
+    _faltando = [n for n in ("DATABASE_URL", "APP_URL", "OIDC_ISSUER", "OIDC_CLIENT_SECRET", *_fonte)
+                 if not os.environ.get(n)]
     if _faltando:
         raise SystemExit("Variáveis obrigatórias ausentes: " + ", ".join(_faltando))
     if not APP_URL.startswith("https://"):

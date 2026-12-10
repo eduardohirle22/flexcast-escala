@@ -1,4 +1,4 @@
-"""Reservas dos estúdios no Conexa — lidas pelo gwapi (nunca direto na API do Conexa).
+"""Reservas dos estúdios no Conexa — lidas pelo gwapi (padrão) ou direto da API v2 (CONEXA_FONTE=api, ADR-006).
 
 Operações nomeadas (modeladas pelo operador do gwapi; ver docs/solicitacao-gwapi.md):
 - GWAPI_OP_RESERVAS  params {"de": "AAAA-MM-DD", "ate": "AAAA-MM-DD"} → linhas
@@ -15,9 +15,10 @@ import httpx
 from sqlalchemy import select
 
 from . import ajustes
-from .config import (GWAPI_MAX_ROWS, GWAPI_OP_CLIENTE, GWAPI_OP_CLIENTE_VERSAO, GWAPI_OP_RESERVAS,
+from .config import (CONEXA_FONTE, GWAPI_MAX_ROWS, GWAPI_OP_CLIENTE, GWAPI_OP_CLIENTE_VERSAO, GWAPI_OP_RESERVAS,
                      GWAPI_OP_RESERVAS_VERSAO, TZ)
 from .db import Agendamento, Cliente, Historico, agora, sessao
+from .conexa_api import ClienteConexaApi, ErroConexaApi
 from .gwapi import ClienteGwapi, ErroGwapi
 
 log = logging.getLogger("conexa")
@@ -66,7 +67,7 @@ def nivel_para_tipo(tipo: str, sala: str = "") -> int:
     return nivel
 
 
-async def _nomes_clientes(gw: ClienteGwapi, ids: set[int]) -> dict[int, str]:
+async def _nomes_clientes(gw, ids: set[int]) -> dict[int, str]:
     limite = agora() - timedelta(days=7)
     with sessao() as s:
         cache = {c.id: c for c in s.scalars(select(Cliente).where(Cliente.id.in_(ids)))}
@@ -75,13 +76,16 @@ async def _nomes_clientes(gw: ClienteGwapi, ids: set[int]) -> dict[int, str]:
         if i in cache and cache[i].atualizado_em > limite and cache[i].nome:
             continue
         try:
-            r = await gw.invocar(GWAPI_OP_CLIENTE, {"customerId": i}, GWAPI_OP_CLIENTE_VERSAO)
-        except ErroGwapi as e:
+            if isinstance(gw, ClienteConexaApi):
+                nome = await gw.nome_cliente(i)
+            else:
+                r = await gw.invocar(GWAPI_OP_CLIENTE, {"customerId": i}, GWAPI_OP_CLIENTE_VERSAO)
+                nome = str((r.rows[0] if r.rows else {}).get("name") or "").strip()
+        except (ErroGwapi, ErroConexaApi) as e:
             log.warning("nome do cliente %s indisponível: %s", i, e)
             if e.status in (401, 403, 404):
                 break  # erro de contrato: não adianta insistir nos outros
             continue
-        nome = str((r.rows[0] if r.rows else {}).get("name") or "").strip()
         nomes[i] = nome
         with sessao() as s:
             c = s.get(Cliente, i)
@@ -93,7 +97,7 @@ async def _nomes_clientes(gw: ClienteGwapi, ids: set[int]) -> dict[int, str]:
 
 
 async def sincronizar(transport: httpx.AsyncBaseTransport | None = None) -> dict:
-    """Lê as reservas de hoje até hoje + N dias pelo gwapi e atualiza o banco. Devolve um resumo."""
+    """Lê as reservas de hoje até hoje + N dias (gwapi ou API direta) e atualiza o banco. Devolve um resumo."""
     if estado["rodando"]:
         return {"ok": False, "erro": "Sincronização já em andamento."}
     estado["rodando"] = True
@@ -101,27 +105,40 @@ async def sincronizar(transport: httpx.AsyncBaseTransport | None = None) -> dict
         salas = {int(x) for x in re.findall(r"\d+", ajustes.ler("conexa_salas"))}
         hoje = agora().replace(hour=0, minute=0, second=0)
         ate = hoje + timedelta(days=ajustes.ler_int("sync_dias"))
-        gw = ClienteGwapi(transport=transport or TRANSPORTE_TESTE)
-        try:
-            r = await gw.invocar(GWAPI_OP_RESERVAS, {"de": hoje.date().isoformat(), "ate": ate.date().isoformat()},
-                                 GWAPI_OP_RESERVAS_VERSAO)
-            estado["ultimo_request_id"] = r.request_id
-            reservas = [x for x in r.rows if not salas or int(x.get("roomId") or 0) in salas]
-            # se a operação já traz customerName (JOIN no SQL), não precisa da segunda chamada
-            nomes = await _nomes_clientes(gw, {int(x["customerId"]) for x in reservas
-                                               if x.get("customerId") and not x.get("customerName")})
-        finally:
-            await gw.fechar()
-        # maxRows corta sem avisar (§5.2): com o teto atingido, a lista pode estar incompleta
-        truncado = r.row_count >= GWAPI_MAX_ROWS
-        aviso = (f"O gwapi devolveu {r.row_count} linhas (teto maxRows) — a lista pode estar incompleta; "
-                 f"reduza os dias à frente ou renegocie o maxRows.") if truncado else ""
+        if CONEXA_FONTE == "api":
+            cli = ClienteConexaApi(transport=transport or TRANSPORTE_TESTE)
+            try:
+                linhas, truncado = await cli.reservas(hoje, ate.replace(hour=23, minute=59), salas)
+                reservas = [x for x in linhas if not salas or int(x.get("roomId") or 0) in salas]
+                nomes = await _nomes_clientes(cli, {int(x["customerId"]) for x in reservas if x.get("customerId")})
+            finally:
+                await cli.fechar()
+            estado["ultimo_request_id"] = ""
+            aviso = ("Mais de 2.000 reservas no período — a lista pode estar incompleta; "
+                     "reduza os dias à frente.") if truncado else ""
+        else:
+            gw = ClienteGwapi(transport=transport or TRANSPORTE_TESTE)
+            try:
+                r = await gw.invocar(GWAPI_OP_RESERVAS, {"de": hoje.date().isoformat(), "ate": ate.date().isoformat()},
+                                     GWAPI_OP_RESERVAS_VERSAO)
+                estado["ultimo_request_id"] = r.request_id
+                reservas = [x for x in r.rows if not salas or int(x.get("roomId") or 0) in salas]
+                # se a operação já traz customerName (JOIN no SQL), não precisa da segunda chamada
+                nomes = await _nomes_clientes(gw, {int(x["customerId"]) for x in reservas
+                                                   if x.get("customerId") and not x.get("customerName")})
+            finally:
+                await gw.fechar()
+            # maxRows corta sem avisar (§5.2): com o teto atingido, a lista pode estar incompleta
+            truncado = r.row_count >= GWAPI_MAX_ROWS
+            aviso = (f"O gwapi devolveu {r.row_count} linhas (teto maxRows) — a lista pode estar incompleta; "
+                     f"reduza os dias à frente ou renegocie o maxRows.") if truncado else ""
         resumo = _gravar(reservas, nomes, hoje, ate + timedelta(days=1), marcar_sumidas=not truncado)
         estado.update(ultima_sync=agora().isoformat(), ultimo_erro="", ultimo_aviso=aviso,
                       ultima_qtd=len(reservas))
         return {"ok": True, "aviso": aviso, **resumo}
-    except ErroGwapi as e:
-        estado["ultimo_erro"] = str(e) + (f" · request-id {e.request_id}" if e.request_id else "")
+    except (ErroGwapi, ErroConexaApi) as e:
+        rid = getattr(e, "request_id", "")
+        estado["ultimo_erro"] = str(e) + (f" · request-id {rid}" if rid else "")
         log.error("sincronização: %s", estado["ultimo_erro"])
         return {"ok": False, "erro": estado["ultimo_erro"]}
     finally:

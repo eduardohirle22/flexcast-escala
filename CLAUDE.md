@@ -7,6 +7,8 @@ Preto #111111, Montserrat/Poppins/Inter embutidas; tokens em `web/css/app.css`, 
 ## Padrões BR.Offices (obrigatórios)
 - Dados de terceiros (Conexa) **só pelo gwapi**: `app/gwapi.py` (HMAC: chave hex usada como string, PATH com query,
   nonce novo a cada tentativa, só os 4 headers X-GWAPI-*, timeout 35 s, retry só 429/5xx, logar request-id e nunca payload).
+- Fonte alternativa `CONEXA_FONTE=api` (`app/conexa_api.py`, token no env) em uso até o grant do gwapi (ADR-006).
+  As duas fontes devolvem linhas no mesmo formato; mudanças na leitura precisam passar nas duas.
 - Login **só pelo Keycloak** (`app/auth.py`): code + PKCE S256, client confidencial, sessão no servidor, deny-by-default.
 - Segredos só em env (hex). Em `ENVIRONMENT=HML|PROD` o app aborta se faltar algum (`app/config.py`).
 - Deploy: `docker-compose.yml` + `deploy/Caddyfile` + `deploy.sh --env-file .env.hml|.env.prod` no appstack.

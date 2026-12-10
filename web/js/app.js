@@ -468,24 +468,29 @@ async function telaConfig() {
   const [c, hist] = await Promise.all([tentar(() => api('GET', '/api/config')), tentar(() => api('GET', '/api/historico'))]);
   if (!c) return;
   const g = c.gwapi || {};
+  const fonte = c.fonte || { tipo: 'gwapi', configurado: g.configurado };
   const s = c.sync || {};
   $app.innerHTML = `
     <h1>Configurações</h1>
     <div class="layout">
     <div>
     <div class="card">
-      <h2>Conexa (pelo gwapi)</h2>
-      ${g.configurado ? '' : '<div class="note err">O acesso ao gwapi não está configurado neste servidor (GWAPI_BASE_URL, GWAPI_CLIENT e GWAPI_SECRET_HEX no .env). Sem ele, só as gravações cadastradas à mão aparecem.</div>'}
+      <h2>Conexa ${fonte.tipo === 'api' ? '(API direta)' : '(pelo gwapi)'}</h2>
+      ${fonte.configurado ? '' : `<div class="note err">A leitura do Conexa não está configurada neste servidor (${fonte.tipo === 'api'
+        ? 'CONEXA_BASE_URL e CONEXA_TOKEN' : 'GWAPI_BASE_URL, GWAPI_CLIENT e GWAPI_SECRET_HEX'} no .env). Sem ela, só as gravações cadastradas à mão aparecem.</div>`}
       <table>
+        ${fonte.tipo === 'api' ? `
+        <tr><td class="muted">Endereço</td><td class="mono">${esc(fonte.conexa_base_url) || '—'}</td></tr>
+        <tr><td class="muted">Token</td><td>${fonte.configurado ? 'configurado no servidor' : 'não configurado'}</td></tr>` : `
         <tr><td class="muted">Gateway</td><td class="mono">${esc(g.base_url) || '—'}</td></tr>
         <tr><td class="muted">Cliente</td><td class="mono">${esc(g.cliente) || '—'}</td></tr>
-        <tr><td class="muted">Operações</td><td class="mono">${esc(g.op_reservas)}<br>${esc(g.op_cliente)}</td></tr>
+        <tr><td class="muted">Operações</td><td class="mono">${esc(g.op_reservas)}<br>${esc(g.op_cliente)}</td></tr>`}
         <tr><td class="muted">Última leitura</td><td>${s.ultima_sync ? `${dataLonga(s.ultima_sync)} ${hm(s.ultima_sync)} · ${s.ultima_qtd ?? 0} reservas` : 'ainda não'}</td></tr>
         ${s.ultimo_request_id ? `<tr><td class="muted">Request-id</td><td class="mono">${esc(s.ultimo_request_id)}</td></tr>` : ''}
         ${s.ultimo_erro ? `<tr><td class="muted">Erro</td><td style="color:var(--error)">${esc(s.ultimo_erro)}</td></tr>` : ''}
         ${s.ultimo_aviso ? `<tr><td class="muted">Aviso</td><td style="color:var(--warning-dark)">${esc(s.ultimo_aviso)}</td></tr>` : ''}
       </table>
-      <p class="small muted">A chave HMAC fica só no servidor (variável de ambiente). Para trocar endereço ou chave, fale com quem administra o deploy.</p>
+      <p class="small muted">${fonte.tipo === 'api' ? 'O token do Conexa' : 'A chave HMAC'} fica só no servidor (variável de ambiente), nunca nesta tela. Para trocar, fale com quem administra o deploy.</p>
     </div>
     <form class="card" id="fc">
       <h2>Leitura das reservas</h2>
