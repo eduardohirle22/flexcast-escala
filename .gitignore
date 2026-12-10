@@ -4,3 +4,8 @@ __pycache__/
 data/
 .pytest_cache/
 .env
+data-demo/
+.env.*
+!.env.example
+*.key
+*.pem

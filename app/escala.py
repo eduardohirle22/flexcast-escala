@@ -37,6 +37,12 @@ def _subtrair(janelas, ini, fim):
     return out
 
 
+def disponibilidade_padrao(s, usuario_id: int):
+    """Seg–sex 07:30–22:30 (estúdio 8h–22h + preparação e pós-gravação); cada um ajusta depois."""
+    for d in range(5):
+        s.add(DisponibilidadeSemanal(usuario_id=usuario_id, dia_semana=d, inicio="07:30", fim="22:30"))
+
+
 def janelas_do_dia(s, usuario_id: int, dia: date) -> list[tuple[datetime, datetime]]:
     """Janelas de disponibilidade: semana padrão, com as exceções do dia aplicadas por cima."""
     semanais = s.scalars(select(DisponibilidadeSemanal).where(

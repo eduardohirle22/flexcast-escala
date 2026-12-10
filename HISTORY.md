@@ -1,0 +1,24 @@
+# HISTORY — decisões (ADRs)
+
+## ADR-001 · Python/FastAPI em vez de NestJS/Next.js (10/12/2026)
+O runbook cita NestJS + Next.js como stack da casa. O app já existia em FastAPI + JS sem build, é pequeno,
+tem um processo só e não usa Prisma. Mantido em Python; os padrões que importam (gwapi, Keycloak, Docker/Caddy,
+segredos hex, deploy.sh, healthcheck) foram seguidos. Reescrever só se a manutenção passar para o time NestJS.
+
+## ADR-002 · Conexa só pelo gwapi (10/12/2026)
+Troca do acesso direto à API v2 do Conexa (token no app) por duas operações do gwapi (`conexa.reservas_estudio`,
+`conexa.cliente_nome`), assinadas por HMAC. A operação de reservas pode trazer `customerName` e dispensar a segunda.
+Com `rowCount ≥ maxRows` o app não marca reservas como removidas (truncamento silencioso do gwapi).
+
+## ADR-003 · Keycloak como BFF (client confidencial) (10/12/2026)
+O navegador nunca vê tokens: o servidor faz code + PKCE S256, valida id_token/access token pelo JWKS (iss, aud/azp,
+exp, nonce) e cria uma sessão no banco (só o hash do id). Usuários são criados no primeiro login; papéis vêm das roles
+`escala:chefe`/`escala:operador` atribuídas a grupos. Sem senhas locais.
+
+## ADR-004 · Hospedagem interna no appstack (10/12/2026)
+Seguindo o runbook, app interno sem superfície externa: DNS split-horizon no pfSense, TLS no HAProxy, Caddy próprio
+(HML :8090, PROD :8091), banco próprio `escala`/`escala_hml` no PG18 central. Operadores acessam pela VPN/LAN.
+
+## ADR-005 · Visual FlexCast (10/12/2026)
+Por decisão do Eduardo, o app usa a identidade visual da FlexCast (não o guia de design BR.Offices), com fontes
+embutidas — sem dependência do Google Fonts.

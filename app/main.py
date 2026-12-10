@@ -1,20 +1,18 @@
-"""FlexCast Escala — agenda dos estúdios (Conexa) e escala dos operadores."""
+"""FlexCast Escala — agenda dos estúdios (Conexa via gwapi) e escala dos operadores. Login pelo Keycloak."""
 import asyncio
 import logging
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import select
 
-from . import ajustes, conexa, escala
-from .auth import (COOKIE, checar_limite, confere_senha, gerar_token, hash_senha, registrar_falha,
-                   so_chefe, usuario_atual)
-from .config import (ADMIN_EMAIL, ADMIN_NOME, ADMIN_SENHA, COOKIE_SECURE, ROOT, SESSION_DAYS,
-                     SYNC_DESLIGADO)
+from . import ajustes, auth, conexa, escala
+from .auth import COOKIE, COOKIE_OIDC, ErroLogin, so_chefe, usuario_atual
+from .config import COOKIE_SECURE, ROOT, SESSAO_MAX_HORAS, SYNC_DESLIGADO
 from .db import (Agendamento, Atribuicao, DisponibilidadeSemanal, Excecao, Historico, Usuario, agora,
                  criar_tabelas, sessao)
 
@@ -23,23 +21,11 @@ log = logging.getLogger("escala")
 
 
 # ------------------------------------------------------------------ inicialização
-def _primeiro_chefe():
-    with sessao() as s:
-        if s.scalar(select(func.count(Usuario.id))):
-            return
-        if not (ADMIN_EMAIL and ADMIN_SENHA):
-            log.warning("Banco vazio: defina ADMIN_EMAIL e ADMIN_SENHA para criar o primeiro acesso.")
-            return
-        s.add(Usuario(nome=ADMIN_NOME, email=ADMIN_EMAIL.lower(), senha_hash=hash_senha(ADMIN_SENHA),
-                      papel="chefe", nivel=3, opera=True))
-        log.info("Primeiro acesso criado para %s", ADMIN_EMAIL)
-
-
 async def ciclo_sincronizacao():
     await asyncio.sleep(3)
     while True:
         try:
-            if ajustes.ler("conexa_base_url") and ajustes.ler("conexa_token"):
+            if ajustes.gwapi_configurado():
                 r = await conexa.sincronizar()
                 if r.get("ok") and ajustes.ler("distribuir_ao_sincronizar") == "1":
                     await asyncio.to_thread(distribuir_proximos_dias)
@@ -50,24 +36,28 @@ async def ciclo_sincronizacao():
 
 def distribuir_proximos_dias(usuario_id=None):
     hoje = agora().date()
-    out = []
-    for i in range(ajustes.ler_int("sync_dias") + 1):
-        r = escala.distribuir_dia(hoje + timedelta(days=i), usuario_id)
-        out.append(r)
-    return out
+    return [escala.distribuir_dia(hoje + timedelta(days=i), usuario_id)
+            for i in range(ajustes.ler_int("sync_dias") + 1)]
 
 
 @asynccontextmanager
 async def ciclo_de_vida(_app):
     criar_tabelas()
-    _primeiro_chefe()
+    if not auth.configurado():
+        log.warning("Keycloak não configurado (OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET): ninguém consegue entrar.")
+    if not ajustes.gwapi_configurado():
+        log.warning("gwapi não configurado (GWAPI_BASE_URL, GWAPI_CLIENT, GWAPI_SECRET_HEX): sem leitura do Conexa.")
     tarefa = None if SYNC_DESLIGADO else asyncio.create_task(ciclo_sincronizacao())
     yield
     if tarefa:
         tarefa.cancel()
 
 
-app = FastAPI(title="FlexCast Escala", lifespan=ciclo_de_vida)
+app = FastAPI(title="FlexCast Escala", lifespan=ciclo_de_vida, docs_url=None, redoc_url=None, openapi_url=None)
+
+CSP = ("default-src 'self'; img-src 'self' data:; script-src 'self'; "
+       "style-src 'self' 'unsafe-inline'; font-src 'self'; "
+       "connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
 
 
 @app.middleware("http")
@@ -76,7 +66,10 @@ async def cabecalhos(request: Request, call_next):
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("Referrer-Policy", "same-origin")
     resp.headers.setdefault("X-Frame-Options", "DENY")
-    if request.url.path.startswith("/api/"):
+    resp.headers.setdefault("Content-Security-Policy", CSP)
+    if COOKIE_SECURE:
+        resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+    if request.url.path.startswith(("/api/", "/auth/")):
         resp.headers["Cache-Control"] = "no-store"
     return resp
 
@@ -114,56 +107,52 @@ def _dia(valor: str | None) -> date:
         raise HTTPException(400, "Data inválida (use AAAA-MM-DD).")
 
 
-# ------------------------------------------------------------------ login
-class Login(BaseModel):
-    email: str
-    senha: str
+# ------------------------------------------------------------------ login (Keycloak)
+def _pagina_erro(msg: str, status=403) -> HTMLResponse:
+    import html
+    return HTMLResponse(f"""<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>FlexCast Escala</title><link rel="stylesheet" href="/static/css/app.css">
+<div class="login"><h1>Não foi possível entrar</h1><p class="muted">{html.escape(msg)}</p>
+<a class="btn" href="/auth/login">Tentar de novo</a></div>""", status_code=status)
 
 
-@app.post("/api/login")
-async def login(dados: Login, request: Request, response: Response):
-    chave = f"{dados.email.lower()}|{request.client.host if request.client else ''}"
-    checar_limite(chave)
-    with sessao() as s:
-        u = s.scalar(select(Usuario).where(Usuario.email == dados.email.strip().lower()))
-        if not u or not u.ativo or not confere_senha(dados.senha, u.senha_hash):
-            registrar_falha(chave)
-            raise HTTPException(401, "E-mail ou senha incorretos.")
-        token = gerar_token(u)
-        info = _usuario(u)
-    response.set_cookie(COOKIE, token, max_age=SESSION_DAYS * 86400, httponly=True,
-                        secure=COOKIE_SECURE, samesite="lax")
-    return info
+@app.get("/auth/login")
+async def auth_login():
+    if not auth.configurado():
+        return _pagina_erro("O login pelo Keycloak ainda não foi configurado neste servidor.", 503)
+    url, tmp = await auth.url_login()
+    r = RedirectResponse(url, status_code=302)
+    r.set_cookie(COOKIE_OIDC, tmp, max_age=600, httponly=True, secure=COOKIE_SECURE, samesite="lax",
+                 path="/auth")
+    return r
 
 
-@app.post("/api/logout")
-async def logout(response: Response):
-    response.delete_cookie(COOKIE)
-    return {"ok": True}
+@app.get("/auth/callback")
+async def auth_callback(request: Request, code: str = "", state: str = "", error: str = ""):
+    if error:
+        return _pagina_erro(f"O Keycloak devolveu: {error}")
+    try:
+        sid = await auth.concluir_login(code, state, request.cookies.get(COOKIE_OIDC))
+    except ErroLogin as e:
+        log.warning("login recusado: %s", e)
+        return _pagina_erro(str(e).capitalize() + ".")
+    r = RedirectResponse("/", status_code=302)
+    r.set_cookie(COOKIE, sid, max_age=SESSAO_MAX_HORAS * 3600, httponly=True, secure=COOKIE_SECURE,
+                 samesite="lax")
+    r.delete_cookie(COOKIE_OIDC, path="/auth")
+    return r
+
+
+@app.get("/auth/logout")
+async def auth_logout(request: Request):
+    r = RedirectResponse(await auth.url_logout(request.cookies.get(COOKIE)), status_code=302)
+    r.delete_cookie(COOKIE)
+    return r
 
 
 @app.get("/api/me")
 async def me(u: Usuario = Depends(usuario_atual)):
     return _usuario(u)
-
-
-class TrocaSenha(BaseModel):
-    atual: str
-    nova: str = Field(min_length=8)
-
-
-@app.post("/api/me/senha")
-async def trocar_senha(dados: TrocaSenha, response: Response, u: Usuario = Depends(usuario_atual)):
-    with sessao() as s:
-        db_u = s.get(Usuario, u.id)
-        if not confere_senha(dados.atual, db_u.senha_hash):
-            raise HTTPException(400, "Senha atual incorreta.")
-        db_u.senha_hash = hash_senha(dados.nova)
-        token = gerar_token(db_u)
-    response.set_cookie(COOKIE, token, max_age=SESSION_DAYS * 86400, httponly=True,
-                        secure=COOKIE_SECURE, samesite="lax")
-    return {"ok": True}
-
 
 # ------------------------------------------------------------------ agenda
 @app.get("/api/agenda")
@@ -424,24 +413,12 @@ async def apagar_excecao(exc_id: int, u: Usuario = Depends(usuario_atual)):
 
 
 # ------------------------------------------------------------------ equipe
-class NovoUsuario(BaseModel):
-    nome: str = Field(min_length=2)
-    email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-    senha: str = Field(min_length=8)
-    papel: str = Field("operador", pattern="^(chefe|operador)$")
-    opera: bool = True
-    nivel: int = Field(1, ge=1, le=3)
-    telefone: str = ""
-
-
+# As pessoas e os papéis vêm do Keycloak (grupos /operadores e /operador-chefe): quem entra pela
+# primeira vez aparece aqui. O chefe só ajusta o que é da escala: nível, WhatsApp, se opera e se está ativo.
 class EdicaoUsuario(BaseModel):
-    nome: str | None = None
-    email: str | None = Field(None, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-    senha: str | None = Field(None, min_length=8)
-    papel: str | None = Field(None, pattern="^(chefe|operador)$")
     opera: bool | None = None
     nivel: int | None = Field(None, ge=1, le=3)
-    telefone: str | None = None
+    telefone: str | None = Field(None, max_length=40)
     ativo: bool | None = None
 
 
@@ -451,44 +428,25 @@ async def listar_usuarios(u: Usuario = Depends(so_chefe)):
         return [_usuario(x) for x in s.scalars(select(Usuario).order_by(Usuario.ativo.desc(), Usuario.nome))]
 
 
-@app.post("/api/usuarios")
-async def criar_usuario(dados: NovoUsuario, u: Usuario = Depends(so_chefe)):
-    with sessao() as s:
-        email = dados.email.strip().lower()
-        if s.scalar(select(Usuario).where(Usuario.email == email)):
-            raise HTTPException(400, "Já existe alguém com esse e-mail.")
-        novo = Usuario(nome=dados.nome.strip(), email=email, senha_hash=hash_senha(dados.senha),
-                       papel=dados.papel, opera=dados.opera, nivel=dados.nivel, telefone=dados.telefone)
-        s.add(novo)
-        s.flush()
-        # padrão: seg–sex 07:30–22:30 (estúdio funciona 8h–22h + preparação e pós-gravação); cada um ajusta depois
-        for d in range(5):
-            s.add(DisponibilidadeSemanal(usuario_id=novo.id, dia_semana=d, inicio="07:30", fim="22:30"))
-        return _usuario(novo)
-
-
 @app.patch("/api/usuarios/{uid}")
 async def editar_usuario(uid: int, dados: EdicaoUsuario, u: Usuario = Depends(so_chefe)):
     with sessao() as s:
         alvo = s.get(Usuario, uid)
         if not alvo:
             raise HTTPException(404, "Usuário não encontrado.")
-        if uid == u.id and (dados.ativo is False or dados.papel == "operador"):
-            raise HTTPException(400, "Você não pode tirar o próprio acesso de chefe.")
+        if uid == u.id and dados.ativo is False:
+            raise HTTPException(400, "Você não pode desativar o próprio acesso.")
         for k, v in dados.model_dump(exclude_none=True).items():
-            if k == "senha":
-                alvo.senha_hash = hash_senha(v)
-            elif k == "email":
-                alvo.email = v.strip().lower()
-            else:
-                setattr(alvo, k, v)
+            setattr(alvo, k, v)
+        s.add(Historico(usuario_id=u.id, texto=f"{u.nome} ajustou {alvo.nome}: "
+                                               f"{', '.join(dados.model_dump(exclude_none=True))}"))
         return _usuario(alvo)
 
 
 # ------------------------------------------------------------------ configurações e Conexa
 @app.get("/api/config")
 async def ver_config(u: Usuario = Depends(so_chefe)):
-    return ajustes.todos_publicos()
+    return {**ajustes.todos_publicos(), "sync": conexa.estado}
 
 
 @app.put("/api/config")
@@ -525,9 +483,11 @@ async def historico(u: Usuario = Depends(so_chefe)):
         return [{"quando": h.quando.isoformat(), "texto": h.texto} for h in itens]
 
 
+@app.get("/health")
 @app.get("/api/health")
 async def health():
-    return {"ok": True}
+    # usado pelo healthcheck do deploy.sh (espera "status":"ok")
+    return {"status": "ok"}
 
 
 # ------------------------------------------------------------------ front-end

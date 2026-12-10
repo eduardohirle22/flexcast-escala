@@ -16,7 +16,7 @@ async function api(metodo, url, corpo) {
     headers: corpo !== undefined ? { 'Content-Type': 'application/json' } : {},
     body: corpo !== undefined ? JSON.stringify(corpo) : undefined,
   });
-  if (r.status === 401 && url !== '/api/login') { eu = null; mostrarLogin(); throw new Error('Sessão expirada.'); }
+  if (r.status === 401) { eu = null; mostrarLogin(); throw new Error('Sessão expirada.'); }
   const dados = await r.json().catch(() => ({}));
   if (!r.ok) {
     let msg = dados.detail;
@@ -54,28 +54,17 @@ function modal(html, aoMontar) {
 }
 
 // ------------------------------------------------------------ login e navegação
+// O login é todo no Keycloak (BR Conecta): o servidor faz o fluxo OIDC e guarda a sessão num cookie httpOnly.
 function mostrarLogin() {
   document.getElementById('topbar').hidden = true;
   $app.innerHTML = `
     <div class="login">
-      <img src="/static/img/logo-flexcast.png" alt="FlexCast">
+      <div class="brand"><img class="brand-logo" src="/static/img/logo-flexcast.png" alt="FlexCast"><span class="brand-app">Escala</span></div>
       <h1>Escala de operadores</h1>
       <p class="muted">Agenda dos estúdios e quem opera cada gravação.</p>
-      <form id="f">
-        <div class="field"><label>E-mail</label><input name="email" type="email" autocomplete="username" required></div>
-        <div class="field"><label>Senha</label><input name="senha" type="password" autocomplete="current-password" required></div>
-        <div class="erro" id="erro"></div>
-        <button class="btn" style="width:100%">Entrar</button>
-      </form>
+      <a class="btn" href="/auth/login">Entrar com BR Conecta</a>
+      <p class="small muted" style="margin-top:16px">Use sua conta corporativa. O acesso é liberado pelo grupo no Keycloak.</p>
     </div>`;
-  document.getElementById('f').onsubmit = async e => {
-    e.preventDefault();
-    const f = new FormData(e.target);
-    try {
-      eu = await api('POST', '/api/login', { email: f.get('email'), senha: f.get('senha') });
-      iniciar();
-    } catch (err) { document.getElementById('erro').textContent = err.message; }
-  };
 }
 
 function rotas() {
@@ -84,10 +73,15 @@ function rotas() {
   return r;
 }
 
+function iniciais(nome) {
+  const p = String(nome || '?').trim().split(/\s+/);
+  return ((p[0] || '')[0] + (p.length > 1 ? p[p.length - 1][0] : '')).toUpperCase();
+}
+
 function iniciar() {
   document.getElementById('topbar').hidden = false;
   document.getElementById('quem').textContent = eu.nome;
-  document.getElementById('sair').onclick = async () => { await api('POST', '/api/logout'); eu = null; location.hash = ''; mostrarLogin(); };
+  document.getElementById('avatar').textContent = iniciais(eu.nome);
   navegar();
 }
 
@@ -126,7 +120,8 @@ async function telaAgenda() {
     </div>
     <h1>${esc(dataLonga(diaAgenda))}</h1>
     <div class="sync ${s.ultimo_erro ? 'err' : ''}">
-      ${s.ultimo_erro ? '⚠ ' + esc(s.ultimo_erro) : s.ultima_sync ? `Conexa sincronizado às ${hm(s.ultima_sync)} · ${s.ultima_qtd} reserva(s) nos próximos dias` : 'Conexa ainda não sincronizado (configure em Configurações).'}
+      ${s.ultimo_erro ? '⚠ ' + esc(s.ultimo_erro) : s.ultima_sync ? `Conexa lido às ${hm(s.ultima_sync)} · ${s.ultima_qtd} reserva(s) nos próximos dias` : 'Conexa ainda não lido (veja o status do gwapi em Configurações).'}
+      ${s.ultimo_aviso ? '<br>⚠ ' + esc(s.ultimo_aviso) : ''}
     </div>
     <div class="toolbar">
       <span class="chip">${ativos.length} gravação(ões)</span>
@@ -423,53 +418,46 @@ function linhaJanela(ini, fim) {
 }
 
 // ------------------------------------------------------------ EQUIPE (chefe)
+// Pessoas e papéis vêm do Keycloak: quem entra pela primeira vez aparece aqui. O chefe ajusta só o que é da escala.
 async function telaEquipe() {
   $app.innerHTML = '<p class="muted">Carregando…</p>';
   const lista = await tentar(() => api('GET', '/api/usuarios'));
   if (!lista) return;
   $app.innerHTML = `
-    <div class="toolbar"><h1 style="margin:0">Equipe</h1><span class="sp"></span><button class="btn" id="novo">+ Pessoa</button></div>
-    <p class="small muted">O nível define quais gravações a pessoa recebe na sugestão automática (lives e transmissões pedem nível 2 por padrão — ajuste em Configurações).</p>
+    <div class="toolbar"><h1>Equipe</h1></div>
+    <div class="note">Para incluir alguém, coloque a pessoa no grupo do app no Keycloak (BR Conecta): ela aparece aqui no primeiro login.
+      Chefe ou operador também é definido lá. Aqui você ajusta nível, WhatsApp, se entra na escala e se está ativa.</div>
     <div class="card tablewrap"><table>
-      <tr><th>Nome</th><th>E-mail</th><th>Telefone</th><th>Nível</th><th>Papel</th><th>Na escala</th><th>Status</th><th></th></tr>
+      <tr><th>Nome</th><th>E-mail</th><th>WhatsApp</th><th>Nível</th><th>Papel</th><th>Na escala</th><th>Status</th><th></th></tr>
       ${lista.map(p => `<tr class="${p.ativo ? '' : 'muted'}">
-        <td><b>${esc(p.nome)}</b></td><td>${esc(p.email)}</td><td>${esc(p.telefone)}</td>
-        <td>${p.nivel}</td><td>${p.papel === 'chefe' ? 'Chefe/gestão' : 'Operador'}</td>
-        <td>${p.opera ? 'sim' : 'não'}</td><td>${p.ativo ? 'ativo' : 'desativado'}</td>
+        <td><b>${esc(p.nome)}</b></td><td>${esc(p.email)}</td><td>${esc(p.telefone) || '<span class="muted">—</span>'}</td>
+        <td>${p.nivel}</td><td>${p.papel === 'chefe' ? 'Chefe' : 'Operador'}</td>
+        <td>${p.opera ? 'sim' : 'não'}</td>
+        <td><span class="chip ${p.ativo ? 'g' : 'r'}">${p.ativo ? 'Ativo' : 'Desativado'}</span></td>
         <td><button class="btn ghost sm" data-ed="${p.id}">Editar</button></td></tr>`).join('')}
-    </table></div>`;
-  $app.querySelector('#novo').onclick = () => formPessoa(null);
+    </table></div>
+    <p class="small muted">O nível define quais gravações a pessoa recebe na sugestão automática (lives e transmissões pedem nível 2 por padrão — ajuste em Configurações).</p>`;
   $app.querySelectorAll('[data-ed]').forEach(b => b.onclick = () => formPessoa(lista.find(p => p.id === +b.dataset.ed)));
 }
 
 function formPessoa(p) {
   modal(`
-    <h2>${p ? 'Editar ' + esc(p.nome) : 'Nova pessoa'}</h2>
+    <h2>${esc(p.nome)}</h2>
+    <p class="small muted" style="margin-top:-8px">${esc(p.email)} · ${p.papel === 'chefe' ? 'Chefe' : 'Operador'} (definido no Keycloak)</p>
     <form id="fp">
-      <div class="field"><label>Nome</label><input name="nome" required value="${esc(p?.nome)}"></div>
-      <div class="field"><label>E-mail (login)</label><input name="email" type="email" required value="${esc(p?.email)}"></div>
-      <div class="field"><label>WhatsApp (com DDD)</label><input name="telefone" value="${esc(p?.telefone)}" placeholder="62 99999-0000"></div>
-      <div class="field"><label>${p ? 'Nova senha (deixe vazio para manter)' : 'Senha inicial (mín. 8)'}</label>
-        <input name="senha" type="text" ${p ? '' : 'required'} minlength="8" autocomplete="new-password"></div>
-      <div class="row">
-        <div class="field grow"><label>Nível</label><select name="nivel">${[1, 2, 3].map(n => `<option value="${n}" ${n === (p?.nivel || 1) ? 'selected' : ''}>${NIVEIS[n]}</option>`).join('')}</select></div>
-        <div class="field grow"><label>Papel</label><select name="papel">
-          <option value="operador">Operador</option><option value="chefe" ${p?.papel === 'chefe' ? 'selected' : ''}>Chefe/gestão</option></select></div>
-      </div>
-      <div class="field"><label><input type="checkbox" name="opera" ${!p || p.opera ? 'checked' : ''} style="width:auto"> Entra na escala (opera gravações)</label></div>
-      ${p ? `<div class="field"><label><input type="checkbox" name="ativo" ${p.ativo ? 'checked' : ''} style="width:auto"> Ativo (desmarque para tirar o acesso)</label></div>` : ''}
+      <div class="field"><label>WhatsApp (com DDD)</label><input name="telefone" value="${esc(p.telefone)}" placeholder="62 99999-0000"></div>
+      <div class="field"><label>Nível</label><select name="nivel">${[1, 2, 3].map(n => `<option value="${n}" ${n === p.nivel ? 'selected' : ''}>${NIVEIS[n]}</option>`).join('')}</select></div>
+      <div class="field"><label><input type="checkbox" name="opera" ${p.opera ? 'checked' : ''}> Entra na escala (opera gravações)</label></div>
+      <div class="field"><label><input type="checkbox" name="ativo" ${p.ativo ? 'checked' : ''} ${p.id === eu.id ? 'disabled' : ''}> Ativo (desmarque para tirar o acesso a este app)</label></div>
       <div class="row"><span class="grow"></span><button type="button" class="btn ghost" id="cancelar">Cancelar</button><button class="btn">Salvar</button></div>
     </form>`, (m, fechar) => {
     m.querySelector('#cancelar').onclick = fechar;
     m.querySelector('#fp').onsubmit = async e => {
       e.preventDefault();
       const f = e.target;
-      const corpo = { nome: f.nome.value, email: f.email.value, telefone: f.telefone.value, nivel: +f.nivel.value,
-        papel: f.papel.value, opera: f.opera.checked };
-      if (f.senha.value) corpo.senha = f.senha.value;
-      if (p) corpo.ativo = f.ativo.checked;
-      const r = await tentar(() => p ? api('PATCH', `/api/usuarios/${p.id}`, corpo) : api('POST', '/api/usuarios', corpo));
-      if (r) { fechar(); toast(p ? 'Salvo.' : 'Pessoa criada. Disponibilidade padrão: seg–sex 07:30–22:30.'); telaEquipe(); }
+      const corpo = { telefone: f.telefone.value, nivel: +f.nivel.value, opera: f.opera.checked };
+      if (p.id !== eu.id) corpo.ativo = f.ativo.checked;
+      if (await tentar(() => api('PATCH', `/api/usuarios/${p.id}`, corpo))) { fechar(); toast('Salvo.'); telaEquipe(); }
     };
   });
 }
@@ -479,28 +467,39 @@ async function telaConfig() {
   $app.innerHTML = '<p class="muted">Carregando…</p>';
   const [c, hist] = await Promise.all([tentar(() => api('GET', '/api/config')), tentar(() => api('GET', '/api/historico'))]);
   if (!c) return;
+  const g = c.gwapi || {};
+  const s = c.sync || {};
   $app.innerHTML = `
     <h1>Configurações</h1>
     <div class="layout">
+    <div>
+    <div class="card">
+      <h2>Conexa (pelo gwapi)</h2>
+      ${g.configurado ? '' : '<div class="note err">O acesso ao gwapi não está configurado neste servidor (GWAPI_BASE_URL, GWAPI_CLIENT e GWAPI_SECRET_HEX no .env). Sem ele, só as gravações cadastradas à mão aparecem.</div>'}
+      <table>
+        <tr><td class="muted">Gateway</td><td class="mono">${esc(g.base_url) || '—'}</td></tr>
+        <tr><td class="muted">Cliente</td><td class="mono">${esc(g.cliente) || '—'}</td></tr>
+        <tr><td class="muted">Operações</td><td class="mono">${esc(g.op_reservas)}<br>${esc(g.op_cliente)}</td></tr>
+        <tr><td class="muted">Última leitura</td><td>${s.ultima_sync ? `${dataLonga(s.ultima_sync)} ${hm(s.ultima_sync)} · ${s.ultima_qtd ?? 0} reservas` : 'ainda não'}</td></tr>
+        ${s.ultimo_request_id ? `<tr><td class="muted">Request-id</td><td class="mono">${esc(s.ultimo_request_id)}</td></tr>` : ''}
+        ${s.ultimo_erro ? `<tr><td class="muted">Erro</td><td style="color:var(--error)">${esc(s.ultimo_erro)}</td></tr>` : ''}
+        ${s.ultimo_aviso ? `<tr><td class="muted">Aviso</td><td style="color:var(--warning-dark)">${esc(s.ultimo_aviso)}</td></tr>` : ''}
+      </table>
+      <p class="small muted">A chave HMAC fica só no servidor (variável de ambiente). Para trocar endereço ou chave, fale com quem administra o deploy.</p>
+    </div>
     <form class="card" id="fc">
-      <h3 style="margin-top:0">Conexa</h3>
-      <div class="field"><label>Endereço da API</label>
-        <input name="conexa_base_url" style="width:100%" value="${esc(c.conexa_base_url)}" placeholder="https://SUBDOMINIO.conexa.app/index.php/api/v2"></div>
-      <div class="field"><label>Token da API (Conexa → Config → Integrações → API / Token)</label>
-        <input name="conexa_token" type="password" style="width:100%" autocomplete="off"
-          placeholder="${c.conexa_token_do_ambiente ? 'definido no servidor (CONEXA_TOKEN)' : c.conexa_token_configurado ? '•••••• configurado — deixe vazio para manter' : 'cole o token aqui'}"
-          ${c.conexa_token_do_ambiente ? 'disabled' : ''}></div>
-      <div class="field"><label>IDs das salas que viram gravação (separados por vírgula)</label>
+      <h2>Leitura das reservas</h2>
+      <div class="field"><label>IDs das salas que viram gravação (separados por vírgula — precisam estar liberadas no grant do gwapi)</label>
         <input name="conexa_salas" style="width:100%" value="${esc(c.conexa_salas)}"></div>
       <div class="row">
-        <div class="field"><label>Sincronizar a cada (min)</label><input name="sync_intervalo_min" type="number" min="2" value="${esc(c.sync_intervalo_min)}"></div>
+        <div class="field"><label>Ler a cada (min)</label><input name="sync_intervalo_min" type="number" min="2" value="${esc(c.sync_intervalo_min)}"></div>
         <div class="field"><label>Dias à frente</label><input name="sync_dias" type="number" min="0" max="60" value="${esc(c.sync_dias)}"></div>
       </div>
       <h3>Distribuição</h3>
       <div class="field"><label>Modo</label><select name="modo_distribuicao" style="width:100%">
         <option value="sugestao" ${c.modo_distribuicao === 'sugestao' ? 'selected' : ''}>O app sugere, o chefe confirma</option>
         <option value="automatico" ${c.modo_distribuicao === 'automatico' ? 'selected' : ''}>Automático (já entra confirmado)</option></select></div>
-      <div class="field"><label><input type="checkbox" name="distribuir_ao_sincronizar" ${c.distribuir_ao_sincronizar === '1' ? 'checked' : ''} style="width:auto">
+      <div class="field"><label><input type="checkbox" name="distribuir_ao_sincronizar" ${c.distribuir_ao_sincronizar === '1' ? 'checked' : ''}>
         Distribuir sozinho as gravações novas que chegarem do Conexa</label></div>
       <div class="row">
         <div class="field"><label>Preparação antes (min)</label><input name="folga_antes_min" type="number" min="0" value="${esc(c.folga_antes_min)}"></div>
@@ -509,16 +508,11 @@ async function telaConfig() {
       <div class="field"><label>Nível mínimo por palavra no tipo/sala (JSON) — ex.: {"live": 2, "transmiss": 2}</label>
         <textarea name="niveis_por_tipo" rows="3" style="width:100%">${esc(c.niveis_por_tipo)}</textarea></div>
       <div class="row"><span class="grow"></span><button class="btn">Salvar</button></div>
-      <h3>Minha senha</h3>
-      <div class="row">
-        <input type="password" id="sa" placeholder="senha atual" autocomplete="current-password">
-        <input type="password" id="sn" placeholder="nova senha (mín. 8)" autocomplete="new-password">
-        <button type="button" class="btn ghost" id="trocar">Trocar</button>
-      </div>
     </form>
-    <aside class="card">
-      <h3 style="margin-top:0">Histórico</h3>
-      ${(hist || []).map(h => `<div class="small" style="padding:5px 0;border-bottom:1px solid var(--line)">
+    </div>
+    <aside class="card side">
+      <h2>Histórico</h2>
+      ${(hist || []).map(h => `<div class="small pessoa">
         <span class="muted">${h.quando.slice(8, 10)}/${h.quando.slice(5, 7)} ${hm(h.quando)}</span> ${esc(h.texto)}</div>`).join('') || '<p class="muted small">Nada ainda.</p>'}
     </aside></div>`;
   const f = $app.querySelector('#fc');
@@ -532,13 +526,11 @@ async function telaConfig() {
     }
     if (await tentar(() => api('PUT', '/api/config', corpo))) { toast('Configurações salvas.'); telaConfig(); }
   };
-  $app.querySelector('#trocar').onclick = async () => {
-    const r = await tentar(() => api('POST', '/api/me/senha', { atual: $app.querySelector('#sa').value, nova: $app.querySelector('#sn').value }));
-    if (r) { toast('Senha trocada.'); $app.querySelector('#sa').value = $app.querySelector('#sn').value = ''; }
-  };
 }
 
 // ------------------------------------------------------------ início
 (async () => {
+  const erro = new URLSearchParams(location.search).get('erro');
+  if (erro) toast(erro, true);
   try { eu = await api('GET', '/api/me'); iniciar(); } catch { mostrarLogin(); }
 })();

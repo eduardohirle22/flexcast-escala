@@ -1,0 +1,78 @@
+# Implantação no appstack (BR.Offices)
+
+Segue o `Runbook_Sistema_Central_BROffices_v3`. Sempre **HML primeiro**; PROD só depois de validado,
+com segredos novos. O app fica só na rede interna (VPN/LAN), como todo app interno da casa.
+
+```
+navegador (VPN/LAN) → DNS pfSense escala[-hml].broffices.com.br → 10.20.1.30
+  → HAProxy :443 (TLS, Let's Encrypt DNS-01) → appstack 10.20.1.34:8090 (HML) / :8091 (PROD)
+    → Caddy do app → container app :8000
+```
+
+## 1. Banco (bdpostgres 10.20.1.33) — admin do Postgres
+
+```sql
+-- senha: openssl rand -hex 24 (nunca reaproveitar entre HML e PROD)
+CREATE USER escala WITH PASSWORD '<SENHA_HEX>';
+CREATE DATABASE escala_hml OWNER escala;
+CREATE DATABASE escala OWNER escala;
+REVOKE CONNECT ON DATABASE escala_hml, escala FROM PUBLIC;
+```
+O app cria as próprias tabelas na subida (mudanças sempre aditivas).
+Backup: incluir `escala` no `pg_dump` diário.
+
+## 2. Rede — admin do pfSense/HAProxy
+
+- **DNS Resolver → Host Overrides**: `escala-hml.broffices.com.br` e `escala.broffices.com.br` → `10.20.1.30`.
+- **Certificado**: ACME DNS-01 Cloudflare (token `DNS-PRIME-BROFFICES`) para os dois nomes. Não criar registro A público.
+- **HAProxy**: backend `escala-hml` → `10.20.1.34:8090`; backend `escala` → `10.20.1.34:8091`; ACL por Host header.
+- Diagnóstico: `nslookup escala.broffices.com.br` deve responder `10.20.1.30`.
+
+## 3. Keycloak e gwapi
+
+- Keycloak: ver [keycloak.md](keycloak.md).
+- gwapi: enviar [solicitacao-gwapi.md](solicitacao-gwapi.md); receber slug/versão/maxRows e a chave HMAC por canal seguro.
+
+## 4. Código no servidor (appstack)
+
+```bash
+# chave do servidor como Deploy Key read-only no projeto do GitLab (Settings > Repository > Deploy Keys)
+sudo mkdir -p /opt/apps && cd /opt/apps
+git clone git@gitlab.broffices.com.br:broffices1/flexcast-escala.git
+cd flexcast-escala
+cp .env.example .env.hml && nano .env.hml      # preencher; segredos hex
+timedatectl                                    # NTP precisa estar sincronizado (HMAC do gwapi)
+./deploy.sh --env-file .env.hml --expect-branch main
+```
+
+Os containers sobem com `restart: unless-stopped`: voltam sozinhos depois de reinício do servidor ou do Docker.
+Se der 502 depois de `--force-recreate` no Ubuntu 26.04: `sudo systemctl restart docker` (runbook, apêndice A).
+
+## 5. Validação (HML)
+
+1. `curl -s http://127.0.0.1:8090/health` → `{"status":"ok"}`
+2. `https://escala-hml.broffices.com.br` pela VPN → "Entrar com BR Conecta" → login → agenda.
+3. Usuário sem a role → mensagem "não tem acesso".
+4. Configurações → gwapi configurado, última leitura com request-id; conferir em `/invocations` do gwapi.
+5. Sair → sessão encerrada também no Keycloak.
+
+## 6. Produção
+
+Repetir com `.env.prod` (`ENVIRONMENT=PROD`, `ENV_SLUG=prod`, `APP_HTTP_PORT=8091`, banco `escala`,
+client `flexcast-escala`, `gwapi.broffices.com.br` e chave **nova**):
+
+```bash
+./deploy.sh --env-file .env.prod --expect-branch main --expect-sha <sha validado em HML>
+```
+
+## Rollback
+
+```bash
+git switch -c rollback/<sha-anterior> <sha-anterior>
+./deploy.sh --env-file .env.prod --expect-branch rollback/<sha-anterior> --expect-sha <sha-anterior>
+```
+
+## Diagnóstico
+
+`docker compose --env-file .env.hml logs --tail 200 app` · o app registra só slug, status e request-id do gwapi
+(nunca payload nem PII).

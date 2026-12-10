@@ -22,45 +22,36 @@ Agenda dos estúdios (puxada do Conexa) e escala dos operadores — passo 8 do M
 
 Gravações fora do Conexa (eventos do prédio, demandas internas, externas) são lançadas à mão na Agenda.
 
-## Rodar no computador (desenvolvimento)
+## Padrões BR.Offices seguidos
+
+- **Dados do Conexa só pelo gwapi** (HMAC-SHA256, operações nomeadas) — nunca acesso direto ao banco ou à API.
+  Módulo `app/gwapi.py`; pedido de acesso em [docs/solicitacao-gwapi.md](docs/solicitacao-gwapi.md).
+- **Login pelo Keycloak** (BR Conecta, realm `brconnecta`), Authorization Code + PKCE S256 com client confidencial;
+  sem senhas locais. Papéis `escala:chefe` / `escala:operador` por grupo. Ver [docs/keycloak.md](docs/keycloak.md).
+- **Hospedagem no appstack** (Docker, Caddy próprio, HAProxy com TLS, banco próprio no PG18 central), só VPN/LAN.
+  Passo a passo em [docs/implantacao.md](docs/implantacao.md).
+- **Código no GitLab** `gitlab.broffices.com.br/broffices1/flexcast-escala`.
+- Segredos só em variáveis de ambiente, sempre hex; em HML/PROD o app aborta se faltar algum.
+- Decisões em [HISTORY.md](HISTORY.md); pendências em [DECISOES_PENDENTES.md](DECISOES_PENDENTES.md).
+
+## Rodar no computador (desenvolvimento, sem VPN)
 
 ```powershell
 py -3.11 -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt pytest
-$env:ADMIN_EMAIL="voce@exemplo.com"; $env:ADMIN_SENHA="uma-senha-forte"
-.venv\Scripts\python.exe -m uvicorn app.main:app --port 8000
+.venv\Scripts\python.exe tests\demo_local.py
 ```
 
-Abra http://localhost:8000. O primeiro acesso (chefe) é criado com `ADMIN_EMAIL`/`ADMIN_SENHA` quando o
-banco está vazio. Dados ficam em `data/escala.db` (SQLite).
+Abra http://localhost:8030 e escolha um usuário de exemplo no Keycloak simulado. O gwapi simulado confere a
+assinatura HMAC como o real e devolve reservas de exemplo. Dados da demo em `data-demo/`.
 
-Testes (usa o simulador do Conexa em `tests/mock_conexa.py`):
+Testes (Keycloak e gwapi simulados, inclusive as provas de falha 401/403/429/5xx):
 
 ```powershell
 .venv\Scripts\python.exe -m pytest -q tests
 ```
 
-## Publicar na nuvem
+## Variáveis de ambiente
 
-Imagem Docker pronta (`Dockerfile`). No **Render** (render.com) o `render.yaml` cria o serviço web e um
-Postgres: New → Blueprint → aponte para o repositório. Depois preencha no painel:
-
-| Variável | Para quê |
-|---|---|
-| `ADMIN_EMAIL`, `ADMIN_SENHA` | primeiro acesso do chefe (só usado com o banco vazio) |
-| `CONEXA_TOKEN` | token da API (Conexa → Config → Integrações → API / Token). Alternativa: colar em Configurações |
-| `CONEXA_BASE_URL` | `https://SUBDOMINIO.conexa.app/index.php/api/v2` (ou em Configurações) |
-| `SECRET_KEY` | gerada automaticamente; assina as sessões |
-| `DATABASE_URL` | vem do Postgres do Render; sem ela usa SQLite em `ESCALA_DATA_DIR` |
-
-Rode **uma** instância (o ciclo de sincronização roda dentro do processo).
-
-## Conexa
-
-API v2: `GET /room/bookings` com `Authorization: Bearer <token>`, filtros `bookingDateTimeFrom/To`
-(formato `2026-12-10T00:00:00-03:00`), `roomId[]` (vírgula), `limit` ≤ 100, `offset`; resposta
-`{data, pagination{hasNext}}`. Nome do cliente via `GET /customer/{id}` (`tradeName` ou `name`).
-Limite de 60 req/min (nomes de clientes ficam em cache por 7 dias).
-
-**Atenção:** o Conexa só libera os endpoints de reserva para contas autorizadas — se a sincronização
-mostrar "O Conexa recusou o acesso (403)", peça ao suporte do Conexa para habilitar o token.
+Modelo comentado em [.env.example](.env.example). No servidor: `.env.hml` e `.env.prod` (fora do git, `chmod 600`).
+Rode **uma** instância por ambiente (o ciclo de leitura do Conexa roda dentro do processo).

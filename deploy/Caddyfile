@@ -1,0 +1,13 @@
+# Caddy do FlexCast Escala. O TLS termina no HAProxy (10.20.1.30); aqui é HTTP interno.
+# Nunca usar strip_prefix/rewrite: o callback do Keycloak depende do caminho exato.
+{
+	admin off
+	auto_https off
+}
+
+:80 {
+	encode gzip
+	header -Server
+	# /metrics não existe neste app; se um dia existir, liberar só para a LAN (runbook §2)
+	reverse_proxy app:8000
+}

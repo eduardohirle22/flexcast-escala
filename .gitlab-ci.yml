@@ -1,0 +1,6 @@
+# Roda os testes a cada push/MR (precisa de um GitLab Runner com executor docker — ainda não instalado na casa).
+testes:
+  image: python:3.11-slim
+  script:
+    - pip install -q -r requirements.txt pytest
+    - python -m pytest -q tests

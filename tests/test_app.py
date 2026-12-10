@@ -1,115 +1,226 @@
-"""Teste de ponta a ponta: login, equipe, disponibilidade, sincronização com o Conexa (simulado),
-distribuição automática, confirmação, visão do operador e cancelamentos."""
+"""Teste de ponta a ponta com Keycloak e gwapi simulados: login OIDC (PKCE, JWKS, papéis), leitura do
+Conexa pelo gwapi (HMAC, retentativa, grant, truncamento, máscara de PII), disponibilidade, distribuição
+automática, confirmação, visão do operador e cancelamentos."""
 import os
 import sys
 import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
 
-TMP = tempfile.mkdtemp(prefix="escala-teste-")
-os.environ.update(ESCALA_DATA_DIR=TMP, SYNC_DESLIGADO="1", ADMIN_EMAIL="chefe@teste.com",
-                  ADMIN_SENHA="senha-chefe-1", ADMIN_NOME="Chefe Teste")
+ISSUER = "http://keycloak.teste/realms/brconnecta"
+os.environ.update(
+    ESCALA_DATA_DIR=tempfile.mkdtemp(prefix="escala-teste-"), SYNC_DESLIGADO="1", APP_URL="http://testserver",
+    OIDC_ISSUER=ISSUER, OIDC_CLIENT_ID="flexcast-escala", OIDC_CLIENT_SECRET="segredo-teste", MOCK_ISSUER=ISSUER,
+    GWAPI_BASE_URL="http://gwapi.teste", GWAPI_CLIENT="flexcast-escala", GWAPI_SECRET_HEX="a3f5" * 16)
 os.environ.pop("DATABASE_URL", None)
-os.environ.pop("CONEXA_TOKEN", None)
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-import mock_conexa  # noqa: E402
-from app import conexa, escala  # noqa: E402
-from app.db import agora, sessao, Usuario  # noqa: E402
+import mock_gwapi  # noqa: E402
+import mock_keycloak  # noqa: E402
+from app import auth, conexa, escala, gwapi  # noqa: E402
+from app.db import Usuario, agora, sessao  # noqa: E402
 from app.main import app  # noqa: E402
 
 HOJE = agora().date()
-mock_conexa.dados["reservas"] = mock_conexa.reservas_padrao(HOJE)
-conexa.TRANSPORTE_TESTE = httpx.ASGITransport(app=mock_conexa.app)
+mock_gwapi.dados["reservas"] = mock_gwapi.reservas_padrao(HOJE)
+conexa.TRANSPORTE_TESTE = httpx.ASGITransport(app=mock_gwapi.app)
+auth.TRANSPORTE_TESTE = httpx.ASGITransport(app=mock_keycloak.app)
+KC = TestClient(mock_keycloak.app)
 
 
-def cliente(email=None, senha=None):
+def entrar(usuario: str | None) -> TestClient:
     c = TestClient(app)
     c.__enter__()
-    if email:
-        r = c.post("/api/login", json={"email": email, "senha": senha})
-        assert r.status_code == 200, r.text
+    if usuario:
+        r = c.get("/auth/login", follow_redirects=False)
+        assert r.status_code == 302, r.text
+        r2 = KC.get(r.headers["location"] + f"&login_hint={usuario}", follow_redirects=False)
+        assert r2.status_code == 302, r2.text
+        r3 = c.get(r2.headers["location"], follow_redirects=False)
+        assert r3.status_code == 302 and r3.headers["location"] == "/", r3.text
     return c
 
 
 @pytest.fixture(scope="module")
 def chefe():
-    return cliente("chefe@teste.com", "senha-chefe-1")
+    return entrar("chefe")
+
+
+def ids():
+    with sessao() as s:
+        return {u.nome: u.id for u in s.query(Usuario)}
 
 
 def todos_os_dias(ini, fim):
     return [{"dia_semana": d, "inicio": ini, "fim": fim} for d in range(7)]
 
 
-def test_login(chefe):
-    anon = cliente()
+# ------------------------------------------------------------------ Keycloak
+def test_login_keycloak(chefe):
+    anon = entrar(None)
     assert anon.get("/api/me").status_code == 401
-    assert anon.post("/api/login", json={"email": "chefe@teste.com", "senha": "errada"}).status_code == 401
-    assert chefe.get("/api/me").json()["papel"] == "chefe"
     assert anon.get("/").status_code == 200
-    assert anon.get("/static/js/app.js").status_code == 200
-
-
-def test_equipe_e_disponibilidade(chefe):
-    # o chefe não opera neste teste
     me = chefe.get("/api/me").json()
-    assert chefe.patch(f"/api/usuarios/{me['id']}", json={"opera": False}).status_code == 200
+    assert me["papel"] == "chefe" and me["email"] == "chefe@teste.local"
+    r = anon.get("/auth/login", follow_redirects=False)
+    q = parse_qs(urlparse(r.headers["location"]).query)
+    assert q["code_challenge_method"] == ["S256"] and q["redirect_uri"] == ["http://testserver/auth/callback"]
+    assert "Content-Security-Policy" in r.headers
+
+
+def test_login_sem_role_e_state_errado():
+    c = TestClient(app)
+    r = c.get("/auth/login", follow_redirects=False)
+    r2 = KC.get(r.headers["location"] + "&login_hint=semacesso", follow_redirects=False)
+    r3 = c.get(r2.headers["location"], follow_redirects=False)
+    assert r3.status_code == 403 and "não tem acesso" in r3.text
+    assert c.get("/api/me").status_code == 401
+    # state adulterado
+    r = c.get("/auth/login", follow_redirects=False)
+    r2 = KC.get(r.headers["location"] + "&login_hint=ana", follow_redirects=False)
+    errado = r2.headers["location"].replace("state=", "state=x")
+    assert c.get(errado, follow_redirects=False).status_code == 403
+    # callback sem o cookie temporário (outro navegador)
+    r = c.get("/auth/login", follow_redirects=False)
+    r2 = KC.get(r.headers["location"] + "&login_hint=ana", follow_redirects=False)
+    assert TestClient(app).get(r2.headers["location"], follow_redirects=False).status_code == 403
+
+
+def test_logout_encerra_sessao():
+    c = entrar("duda")
+    assert c.get("/api/me").status_code == 200
+    cookie = c.cookies.get(auth.COOKIE)
+    r = c.get("/auth/logout", follow_redirects=False)
+    loc = r.headers["location"]
+    assert loc.startswith(ISSUER + "/protocol/openid-connect/logout") and "id_token_hint=" in loc
+    outro = TestClient(app)
+    outro.cookies.set(auth.COOKIE, cookie)
+    assert outro.get("/api/me").status_code == 401  # sessão apagada no servidor
+
+
+# ------------------------------------------------------------------ equipe e disponibilidade
+def test_equipe_e_disponibilidade(chefe):
+    for nome in ("ana", "bruno", "caio"):
+        entrar(nome)
+    i = ids()
+    chefe.patch(f"/api/usuarios/{i['Chefe Teste']}", json={"opera": False})
     for nome, nivel in (("Ana", 1), ("Bruno", 2), ("Caio", 3)):
-        r = chefe.post("/api/usuarios", json={"nome": nome, "email": f"{nome.lower()}@teste.com",
-                                              "senha": "senha-op-123", "nivel": nivel, "telefone": "62 99999-0000"})
-        assert r.status_code == 200, r.text
-    ids = {u["nome"]: u["id"] for u in chefe.get("/api/usuarios").json()}
-    assert chefe.put(f"/api/disponibilidade/semanal?usuario_id={ids['Ana']}", json=todos_os_dias("07:00", "23:59")).status_code == 200
-    assert chefe.put(f"/api/disponibilidade/semanal?usuario_id={ids['Bruno']}", json=todos_os_dias("07:00", "16:00")).status_code == 200
-    # Caio: tarde e noite
-    assert chefe.put(f"/api/disponibilidade/semanal?usuario_id={ids['Caio']}", json=todos_os_dias("12:00", "24:00")).status_code == 200
-    # operador não mexe na disponibilidade dos outros nem vê rotas do chefe
-    ana = cliente("ana@teste.com", "senha-op-123")
-    assert ana.get(f"/api/disponibilidade?usuario_id={ids['Bruno']}").status_code == 403
-    assert ana.get("/api/usuarios").status_code == 403
-    assert ana.get("/api/config").status_code == 403
+        assert chefe.patch(f"/api/usuarios/{i[nome]}", json={"nivel": nivel, "telefone": "62 99999-0000"}).status_code == 200
+    assert chefe.patch(f"/api/usuarios/{i['Duda']}", json={"opera": False}).status_code == 200
+    assert chefe.put(f"/api/disponibilidade/semanal?usuario_id={i['Ana']}", json=todos_os_dias("07:00", "23:59")).status_code == 200
+    assert chefe.put(f"/api/disponibilidade/semanal?usuario_id={i['Bruno']}", json=todos_os_dias("07:00", "16:00")).status_code == 200
+    assert chefe.put(f"/api/disponibilidade/semanal?usuario_id={i['Caio']}", json=todos_os_dias("12:00", "24:00")).status_code == 200
+    ana = entrar("ana")
+    assert ana.get(f"/api/disponibilidade?usuario_id={i['Bruno']}").status_code == 403
+    for url in ("/api/usuarios", "/api/config", "/api/historico"):
+        assert ana.get(url).status_code == 403
     assert ana.post("/api/distribuir", json={}).status_code == 403
+    assert ana.patch(f"/api/usuarios/{i['Ana']}", json={"nivel": 3}).status_code == 403
+    # o primeiro login cria a disponibilidade padrão
+    with sessao() as s:
+        j = escala.janelas_do_dia(s, i["Duda"], HOJE - timedelta(days=HOJE.weekday()))
+    assert [(a.strftime("%H:%M"), b.strftime("%H:%M")) for a, b in j] == [("07:30", "22:30")]
 
 
-def test_config_sem_vazar_token(chefe):
-    r = chefe.put("/api/config", json={"conexa_base_url": "http://conexa-simulado/index.php/api/v2",
-                                       "conexa_token": "teste", "distribuir_ao_sincronizar": "0"})
-    assert r.status_code == 200
+def test_config_sem_segredos(chefe):
     c = chefe.get("/api/config").json()
-    assert c["conexa_token_configurado"] is True
-    assert "teste" not in str({k: v for k, v in c.items() if k != "conexa_base_url"})
-    # campo vazio mantém o token
-    chefe.put("/api/config", json={"conexa_token": ""})
-    assert chefe.get("/api/config").json()["conexa_token_configurado"] is True
+    assert c["gwapi"]["configurado"] is True and c["gwapi"]["cliente"] == "flexcast-escala"
+    assert "a3f5" not in str(c)
+    chefe.put("/api/config", json={"distribuir_ao_sincronizar": "0", "GWAPI_SECRET_HEX": "x"})
+    assert chefe.get("/api/config").json()["distribuir_ao_sincronizar"] == "0"
 
 
-def test_sincroniza_conexa(chefe):
+# ------------------------------------------------------------------ gwapi
+def test_assinatura_hmac_bate_com_o_guia():
+    # mesmo cálculo do §4.7 (openssl dgst -hmac "$HMAC_KEY"), com a chave como string
+    import hashlib
+    import hmac as hm
+    corpo = b'{"limite":10}'
+    canon = "POST\n/v1/operations/list-clientes/invoke\n1753459200\nn-1\n" + hashlib.sha256(corpo).hexdigest()
+    esperado = hm.new(("a3f5" * 16).encode(), canon.encode(), hashlib.sha256).hexdigest()
+    assert gwapi.assinar("a3f5" * 16, "POST", "/v1/operations/list-clientes/invoke", "1753459200", "n-1", corpo) == esperado
+    assert gwapi.assinar("a3f5" * 16, "POST", "/v1/operations/x/invoke", "1", "n", corpo) != \
+        gwapi.assinar("a3f5" * 16, "POST", "/v1/operations/x/invoke?version=2", "1", "n", corpo)
+
+
+def test_sincroniza_pelo_gwapi(chefe):
+    mock_gwapi.chamadas.clear()
     r = chefe.post("/api/conexa/sincronizar").json()
     assert r["ok"], r
-    assert r["total"] == 8  # 7 hoje + 1 amanhã; sala comum (999) fica de fora
-    pedido = mock_conexa.pedidos[-1]
-    assert pedido["roomId[]"] == "2138,2139,2140,2130"
-    assert pedido["bookingDateTimeFrom"].endswith("-03:00") and "T00:00:00" in pedido["bookingDateTimeFrom"]
-    ag = chefe.get(f"/api/agenda?data={HOJE}").json()["agendamentos"]
-    assert len(ag) == 7
-    por_id = {a["conexa_id"]: a for a in ag}
-    assert por_id[848]["cancelado"] is True
+    assert r["total"] == 8  # 7 hoje + 1 amanhã; sala comum (999) fica fora do grant
+    ch = mock_gwapi.chamadas
+    assert ch[0]["slug"] == mock_gwapi.OP_RESERVAS and ch[0]["query"] == {}
+    assert ch[0]["corpo"] == f'{{"de":"{HOJE}","ate":"{HOJE + timedelta(days=14)}"}}'
+    assert all(not c["extras"] for c in ch)  # só os 4 headers X-GWAPI-*
+    assert len({c["nonce"] for c in ch}) == len(ch)
+    ag = chefe.get(f"/api/agenda?data={HOJE}").json()
+    assert ag["sync"]["ultimo_request_id"] == ch[0]["nonce"]
+    por_id = {a["conexa_id"]: a for a in ag["agendamentos"]}
+    assert len(por_id) == 7 and por_id[848]["cancelado"] is True
     assert por_id[817]["cliente"] == "Cliente Alfa"
     assert por_id[817]["tipo"] == "Live" and por_id[817]["nivel_exigido"] == 2
-    assert por_id[757]["nivel_exigido"] == 2  # transmissão
-    assert por_id[877]["nivel_exigido"] == 1
-    assert por_id[757]["inicio"].endswith("21:30:00")
-    # sincronizar de novo não duplica
+    assert por_id[757]["nivel_exigido"] == 2 and por_id[877]["nivel_exigido"] == 1
+    obs = por_id[817]["observacoes"]
+    assert "contato@cliente" not in obs and "99999-1234" not in obs and "[e-mail]" in obs and "[telefone]" in obs
     chefe.post("/api/conexa/sincronizar")
     assert len(chefe.get(f"/api/agenda?data={HOJE}").json()["agendamentos"]) == 7
 
 
+def test_gwapi_retentativa_com_nonce_novo(chefe, monkeypatch):
+    monkeypatch.setattr(gwapi.asyncio, "sleep", _sem_espera)
+    mock_gwapi.chamadas.clear()
+    mock_gwapi.falhas[:] = [500, 429]
+    r = chefe.post("/api/conexa/sincronizar").json()
+    assert r["ok"], r
+    tentativas = [c for c in mock_gwapi.chamadas if c["slug"] == mock_gwapi.OP_RESERVAS]
+    assert len(tentativas) == 3 and len({c["nonce"] for c in tentativas}) == 3
+
+
+async def _sem_espera(_s):
+    return None
+
+
+def test_gwapi_sem_grant_nao_retenta(chefe):
+    mock_gwapi.chamadas.clear()
+    mock_gwapi.grants.discard(mock_gwapi.OP_RESERVAS)
+    try:
+        r = chefe.post("/api/conexa/sincronizar").json()
+    finally:
+        mock_gwapi.grants.add(mock_gwapi.OP_RESERVAS)
+    assert not r["ok"] and "403" in r["erro"] and "grant" in r["erro"] and "request-id" in r["erro"]
+    assert len(mock_gwapi.chamadas) == 1
+
+
+def test_gwapi_chave_errada(chefe, monkeypatch):
+    monkeypatch.setattr(gwapi, "GWAPI_SECRET_HEX", "0" * 64)
+    monkeypatch.setattr(gwapi.ClienteGwapi.__init__, "__defaults__",
+                        (gwapi.GWAPI_BASE_URL, gwapi.GWAPI_CLIENT, "0" * 64, None))
+    r = chefe.post("/api/conexa/sincronizar").json()
+    assert not r["ok"] and "401" in r["erro"] and "NTP" in r["erro"]
+
+
+def test_truncamento_maxrows_nao_cancela(chefe, monkeypatch):
+    monkeypatch.setattr(conexa, "GWAPI_MAX_ROWS", 8)
+    reservas = mock_gwapi.dados["reservas"]
+    guardada = next(r for r in reservas if r["bookingId"] == 861)
+    reservas.remove(guardada)  # "sumiu" — mas com o teto atingido não dá para concluir isso
+    reservas.append(mock_gwapi._reserva(900, 2130, 40, HOJE + timedelta(days=2), "10:00", "11:00"))
+    try:
+        r = chefe.post("/api/conexa/sincronizar").json()
+        assert r["ok"] and r["aviso"] and r["cancelados"] == 0, r
+    finally:
+        reservas.remove(reservas[-1])
+        reservas.append(guardada)
+
+
+# ------------------------------------------------------------------ escala
 def _sem_sobreposicao(ags, folga=timedelta(minutes=30)):
     por_op = {}
     for a in ags:
@@ -134,72 +245,54 @@ def test_distribuicao(chefe):
             assert a["atribuicoes"] == []
             continue
         for t in a["atribuicoes"]:
-            assert t["estado"] == "sugerida"
-            assert niveis[t["operador"]] >= a["nivel_exigido"], a
+            assert t["estado"] == "sugerida" and niveis[t["operador"]] >= a["nivel_exigido"], a
     _sem_sobreposicao(ag)
     por_id = {a["conexa_id"]: a for a in ag}
-    # live das 13h exige N2: Bruno só vai até 16h, então tem que ser o Caio
-    assert [t["operador"] for t in por_id[817]["atribuicoes"]] == ["Caio"]
-    # transmissão 21:30–23:59 exige N2 e vai até 00:29 com o pós-gravação: Caio (até 24h) não cobre
-    assert por_id[757]["atribuicoes"] == []
-    # 17:30 no MesaCast: Ana e Caio ainda estão no pós-gravação das 17h, Bruno já saiu
-    assert por_id[869]["atribuicoes"] == []
+    assert [t["operador"] for t in por_id[817]["atribuicoes"]] == ["Caio"]  # live N2, Bruno sai às 16h
+    assert por_id[757]["atribuicoes"] == []  # 21:30–23:59 + pós vai até 00:29
+    assert por_id[869]["atribuicoes"] == []  # Ana e Caio no pós-gravação das 17h
     assert {x["agendamento_id"] for x in r["sem_operador"]} == {por_id[757]["id"], por_id[869]["id"]}
-    # 08:00 no Flex (até 17h) e 08:00 no HexaCast: Ana e Bruno, um em cada
     manha = {por_id[877]["atribuicoes"][0]["operador"], por_id[868]["atribuicoes"][0]["operador"]}
     assert manha == {"Ana", "Bruno"}
-    # candidatos explicam por que alguém não serve
     cand = {c["nome"]: c for c in por_id[817]["candidatos"]}
     assert cand["Ana"]["apto"] is False and "nível" in cand["Ana"]["motivo"]
 
 
 def test_confirmacao_e_visao_do_operador(chefe):
-    antes = cliente("caio@teste.com", "senha-op-123").get("/api/minha-escala").json()["agendamentos"]
-    assert antes == []  # sugestão ainda não aparece para o operador
-    n = chefe.post("/api/confirmar-sugestoes", json={"data": str(HOJE)}).json()["confirmadas"]
-    assert n == 4
-    caio = cliente("caio@teste.com", "senha-op-123")
+    caio = entrar("caio")
+    assert caio.get("/api/minha-escala").json()["agendamentos"] == []  # sugestão não aparece
+    assert chefe.post("/api/confirmar-sugestoes", json={"data": str(HOJE)}).json()["confirmadas"] == 4
     minhas = caio.get("/api/minha-escala").json()["agendamentos"]
-    assert any(a["conexa_id"] == 817 for a in minhas)
     alvo = next(a for a in minhas if a["conexa_id"] == 817)
     assert caio.post("/api/minha-escala/ciente", json={"agendamento_id": alvo["id"]}).status_code == 200
     a = next(a for a in chefe.get(f"/api/agenda?data={HOJE}").json()["agendamentos"] if a["conexa_id"] == 817)
     assert a["atribuicoes"][0]["ciente"]
-    # operador não pode marcar ciente em gravação que não é dele
-    ana = cliente("ana@teste.com", "senha-op-123")
-    assert ana.post("/api/minha-escala/ciente", json={"agendamento_id": alvo["id"]}).status_code == 404
+    assert entrar("ana").post("/api/minha-escala/ciente", json={"agendamento_id": alvo["id"]}).status_code == 404
 
 
 def test_troca_manual_e_aviso_de_conflito(chefe):
-    ids = {u["nome"]: u["id"] for u in chefe.get("/api/usuarios").json()}
+    i = ids()
     ag = {a["conexa_id"]: a for a in chefe.get(f"/api/agenda?data={HOJE}").json()["agendamentos"]}
-    # chefe força Ana (N1) na live que exige N2 → fica registrado e aparece aviso
-    r = chefe.put(f"/api/agendamentos/{ag[817]['id']}/operadores", json={"operador_ids": [ids["Ana"]]})
-    assert r.status_code == 200
+    assert chefe.put(f"/api/agendamentos/{ag[817]['id']}/operadores", json={"operador_ids": [i["Ana"]]}).status_code == 200
     a = next(x for x in chefe.get(f"/api/agenda?data={HOJE}").json()["agendamentos"] if x["conexa_id"] == 817)
-    assert a["atribuicoes"][0]["operador"] == "Ana"
-    assert any("nível" in av for av in a["avisos"])
-    # volta para o Caio
-    chefe.put(f"/api/agendamentos/{ag[817]['id']}/operadores", json={"operador_ids": [ids["Caio"]]})
+    assert a["atribuicoes"][0]["operador"] == "Ana" and any("nível" in av for av in a["avisos"])
+    chefe.put(f"/api/agendamentos/{ag[817]['id']}/operadores", json={"operador_ids": [i["Caio"]]})
 
 
 def test_folga_gera_aviso(chefe):
-    ids = {u["nome"]: u["id"] for u in chefe.get("/api/usuarios").json()}
     ag = chefe.get(f"/api/agenda?data={HOJE}").json()["agendamentos"]
-    escalado = next(t for a in ag if not a["cancelado"] for t in a["atribuicoes"])
-    nome = escalado["operador"]
-    bruno = cliente(f"{nome.lower()}@teste.com", "senha-op-123")
-    r = bruno.post("/api/disponibilidade/excecoes", json={"data": str(HOJE), "motivo": "médico"})
+    nome = next(t for a in ag if not a["cancelado"] for t in a["atribuicoes"])["operador"]
+    op = entrar(nome.lower())
+    r = op.post("/api/disponibilidade/excecoes", json={"data": str(HOJE), "motivo": "médico"})
     assert r.status_code == 200, r.text
     ag = chefe.get(f"/api/agenda?data={HOJE}").json()["agendamentos"]
     assert any(f"{nome}: fora da disponibilidade" in av for a in ag for av in a.get("avisos", []))
-    bruno.delete(f"/api/disponibilidade/excecoes/{r.json()['id']}")
+    op.delete(f"/api/disponibilidade/excecoes/{r.json()['id']}")
 
 
 def test_janelas_com_excecoes():
-    with sessao() as s:
-        uid = s.query(Usuario).filter_by(nome="Ana").one().id
-    c = cliente("ana@teste.com", "senha-op-123")
+    uid = ids()["Ana"]
+    c = entrar("ana")
     dia = HOJE + timedelta(days=3)
     c.post("/api/disponibilidade/excecoes", json={"data": str(dia), "inicio": "10:00", "fim": "12:00"})
     c.post("/api/disponibilidade/excecoes", json={"data": str(dia), "disponivel": True, "inicio": "05:00", "fim": "06:00"})
@@ -210,40 +303,80 @@ def test_janelas_com_excecoes():
 
 
 def test_cancelamento_e_mudanca_no_conexa(chefe):
-    reservas = mock_conexa.dados["reservas"]
-    r817 = next(r for r in reservas if r["bookingId"] == 817)
-    r817.update(status="cancelled", isActive=False)
+    reservas = mock_gwapi.dados["reservas"]
+    next(r for r in reservas if r["bookingId"] == 817).update(status="cancelled", isActive=False)
     r869 = next(r for r in reservas if r["bookingId"] == 869)
     r869["finalTime"] = r869["finalTime"].replace("19:00", "20:00")
-    reservas[:] = [r for r in reservas if r["bookingId"] != 861]  # some do Conexa
+    reservas[:] = [r for r in reservas if r["bookingId"] != 861]
     r = chefe.post("/api/conexa/sincronizar").json()
-    assert r["ok"] and r["cancelados"] == 2 and r["alterados"] == 1, r
+    # 817 cancelada, 861 removida e a 900 do teste de truncamento (que também sumiu)
+    assert r["ok"] and r["cancelados"] == 3 and r["alterados"] == 1, r
     ag = {a["conexa_id"]: a for a in chefe.get(f"/api/agenda?data={HOJE}").json()["agendamentos"]}
     assert ag[817]["cancelado"] and ag[869]["fim"].endswith("20:00:00")
     hist = " ".join(h["texto"] for h in chefe.get("/api/historico").json())
     assert "cancelou" in hist and "sumiu do Conexa" in hist
-    # o operador vê a gravação como cancelada na escala dele
-    minhas = cliente("caio@teste.com", "senha-op-123").get("/api/minha-escala").json()["agendamentos"]
+    minhas = entrar("caio").get("/api/minha-escala").json()["agendamentos"]
     assert any(a["conexa_id"] == 817 and a["cancelado"] for a in minhas)
 
 
 def test_gravacao_manual(chefe):
+    dia = HOJE + timedelta(days=2)
     r = chefe.post("/api/agendamentos", json={"sala": "Externa", "cliente": "Evento do prédio",
-                                              "inicio": f"{HOJE + timedelta(days=2)}T18:00:00",
-                                              "fim": f"{HOJE + timedelta(days=2)}T20:00:00", "tipo": "Live"})
+                                              "inicio": f"{dia}T18:00:00", "fim": f"{dia}T20:00:00", "tipo": "Live"})
     assert r.status_code == 200, r.text
     a = r.json()
-    assert a["origem"] == "manual" and a["nivel_exigido"] >= 2  # "externa" pede 3 no padrão
+    assert a["origem"] == "manual" and a["nivel_exigido"] == 3
     assert chefe.patch(f"/api/agendamentos/{a['id']}", json={"operadores_necessarios": 2}).status_code == 200
-    d = chefe.post("/api/distribuir", json={"data": str(HOJE + timedelta(days=2))}).json()
+    d = chefe.post("/api/distribuir", json={"data": str(dia)}).json()
     assert len(d["atribuidos"]) + len(d["sem_operador"]) >= 1
     assert chefe.delete(f"/api/agendamentos/{a['id']}").status_code == 200
     ag_conexa = chefe.get(f"/api/agenda?data={HOJE}").json()["agendamentos"][0]
     assert chefe.delete(f"/api/agendamentos/{ag_conexa['id']}").status_code == 400
 
 
-def test_conexa_sem_acesso(chefe):
-    chefe.put("/api/config", json={"conexa_token": "errado"})
-    r = chefe.post("/api/conexa/sincronizar").json()
-    assert not r["ok"] and "recusou" in r["erro"]
-    chefe.put("/api/config", json={"conexa_token": "teste"})
+def test_operador_desativado_perde_acesso(chefe):
+    i = ids()
+    bruno = entrar("bruno")
+    assert chefe.patch(f"/api/usuarios/{i['Bruno']}", json={"ativo": False}).status_code == 200
+    assert bruno.get("/api/me").status_code == 401
+    c = TestClient(app)
+    r = c.get("/auth/login", follow_redirects=False)
+    r2 = KC.get(r.headers["location"] + "&login_hint=bruno", follow_redirects=False)
+    assert c.get(r2.headers["location"], follow_redirects=False).status_code == 403
+    chefe.patch(f"/api/usuarios/{i['Bruno']}", json={"ativo": True})
+
+
+# ------------------------------------------------------------------ subida em HML/PROD
+def test_health():
+    assert TestClient(app).get("/health").json() == {"status": "ok"}
+
+
+@pytest.mark.parametrize("faltando", ["SECRET_KEY", "GWAPI_SECRET_HEX", "OIDC_CLIENT_SECRET"])
+def test_hml_aborta_sem_segredo(faltando, tmp_path):
+    import subprocess
+    env = {**os.environ, "ENVIRONMENT": "HML", "ESCALA_DATA_DIR": str(tmp_path), "APP_URL": "https://escala.teste",
+           "DATABASE_URL": "sqlite:///x.db", "SECRET_KEY": "b" * 64}
+    env.pop(faltando, None)
+    r = subprocess.run([sys.executable, "-c", "import app.config"], env=env, capture_output=True, text=True,
+                       cwd=Path(__file__).resolve().parent.parent)
+    assert r.returncode != 0 and faltando in r.stderr
+    # e o mesmo ambiente completo sobe (prova de que o teste é capaz de passar)
+    env[faltando] = "c" * 64
+    ok = subprocess.run([sys.executable, "-c", "import app.config"], env=env, capture_output=True, text=True,
+                        cwd=Path(__file__).resolve().parent.parent)
+    assert ok.returncode == 0, ok.stderr
+
+
+def test_customer_name_na_linha_dispensa_segunda_operacao(chefe):
+    reservas = mock_gwapi.dados["reservas"]
+    extra = mock_gwapi._reserva(901, 2130, 999999, HOJE + timedelta(days=4), "14:00", "15:00")
+    extra["customerName"] = "Cliente Zeta"
+    reservas.append(extra)
+    mock_gwapi.chamadas.clear()
+    try:
+        assert chefe.post("/api/conexa/sincronizar").json()["ok"]
+    finally:
+        reservas.remove(extra)
+    assert not any(c["slug"] == mock_gwapi.OP_CLIENTE and "999999" in c["corpo"] for c in mock_gwapi.chamadas)
+    ag = chefe.get(f"/api/agenda?data={HOJE + timedelta(days=4)}").json()["agendamentos"]
+    assert any(a["conexa_id"] == 901 and a["cliente"] == "Cliente Zeta" for a in ag)

@@ -1,11 +1,12 @@
-"""Leitura das reservas de estúdio no Conexa (API v2) e sincronização com o banco.
+"""Reservas dos estúdios no Conexa — lidas pelo gwapi (nunca direto na API do Conexa).
 
-API: GET {base}/room/bookings com Authorization: Bearer <token>.
-Filtros: bookingDateTimeFrom/To (formato Y-m-d\\TH:i:sP), roomId[] (vírgula), limit ≤ 100, offset.
-Resposta: {"data": [...], "pagination": {"limit", "offset", "hasNext"}}.
-Reserva: bookingId, place{id,name}, customerId, startTime, finalTime, status, isActive, notes.
+Operações nomeadas (modeladas pelo operador do gwapi; ver docs/solicitacao-gwapi.md):
+- GWAPI_OP_RESERVAS  params {"de": "AAAA-MM-DD", "ate": "AAAA-MM-DD"} → linhas
+  {bookingId, roomId, roomName, customerId, startTime, finalTime, status, isActive, notes}.
+  As salas ficam fixadas no grant (constraints), não no parâmetro.
+- GWAPI_OP_CLIENTE   params {"customerId": int} → linha {customerId, name}.
+Só guardamos o necessário para a escala; e-mails e telefones das observações são mascarados (§8 do guia).
 """
-import asyncio
 import logging
 import re
 from datetime import datetime, timedelta
@@ -14,29 +15,35 @@ import httpx
 from sqlalchemy import select
 
 from . import ajustes
-from .config import TZ
+from .config import (GWAPI_MAX_ROWS, GWAPI_OP_CLIENTE, GWAPI_OP_CLIENTE_VERSAO, GWAPI_OP_RESERVAS,
+                     GWAPI_OP_RESERVAS_VERSAO, TZ)
 from .db import Agendamento, Cliente, Historico, agora, sessao
+from .gwapi import ClienteGwapi, ErroGwapi
 
 log = logging.getLogger("conexa")
 
 STATUS_CANCELADO = {"cancelled", "billedCancelled"}
-estado = {"ultima_sync": None, "ultimo_erro": "", "ultima_qtd": 0, "rodando": False}
-TRANSPORTE_TESTE: httpx.AsyncBaseTransport | None = None  # os testes apontam para o simulador
+estado = {"ultima_sync": None, "ultimo_erro": "", "ultimo_aviso": "", "ultima_qtd": 0, "rodando": False,
+          "ultimo_request_id": ""}
+TRANSPORTE_TESTE: httpx.AsyncBaseTransport | None = None  # os testes apontam para o simulador do gwapi
+
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(\.[\w-]+)+")
+_FONE = re.compile(r"(?<!\d)(\+?55\s?)?\(?\d{2}\)?\s?9?\d{4}[-\s]?\d{4}(?!\d)")
 
 
-class ErroConexa(Exception):
-    pass
-
-
-def _w3c(dt: datetime) -> str:
-    return dt.replace(tzinfo=TZ).isoformat(timespec="seconds")
+def mascarar(texto: str) -> str:
+    return _FONE.sub("[telefone]", _EMAIL.sub("[e-mail]", texto or ""))
 
 
 def _local(valor: str) -> datetime:
-    dt = datetime.fromisoformat(valor.replace("Z", "+00:00"))
+    dt = datetime.fromisoformat(str(valor).replace("Z", "+00:00"))
     if dt.tzinfo is not None:
         dt = dt.astimezone(TZ).replace(tzinfo=None)
     return dt
+
+
+def _bool(v) -> bool:
+    return v if isinstance(v, bool) else str(v).lower() in ("1", "true", "t", "sim")
 
 
 def ler_observacoes(notes: str) -> dict:
@@ -59,67 +66,22 @@ def nivel_para_tipo(tipo: str, sala: str = "") -> int:
     return nivel
 
 
-class ClienteConexa:
-    def __init__(self, base_url: str, token: str, transport: httpx.AsyncBaseTransport | None = None):
-        if not base_url or not token:
-            raise ErroConexa("Configure o endereço da API e o token do Conexa em Configurações.")
-        self.http = httpx.AsyncClient(
-            base_url=base_url.rstrip("/"), timeout=30, transport=transport,
-            headers={"Authorization": f"Bearer {token}", "Accept": "application/json"})
-
-    async def fechar(self):
-        await self.http.aclose()
-
-    async def _get(self, caminho: str, params=None) -> dict:
-        for tentativa in range(4):
-            r = await self.http.get(caminho, params=params)
-            if r.status_code == 429:  # limite de 60 req/min
-                await asyncio.sleep(5 * (tentativa + 1))
-                continue
-            if r.status_code in (401, 403):
-                raise ErroConexa(f"O Conexa recusou o acesso ({r.status_code}). Confira o token e se a "
-                                 f"conta tem acesso aos endpoints de reserva. {r.text[:200]}")
-            if r.status_code >= 400:
-                raise ErroConexa(f"Conexa respondeu {r.status_code} em {caminho}: {r.text[:300]}")
-            return r.json()
-        raise ErroConexa("Conexa: limite de requisições atingido, tente de novo em 1 minuto.")
-
-    async def reservas(self, de: datetime, ate: datetime, salas: list[int]) -> list[dict]:
-        out, offset = [], 0
-        while True:
-            params = {"bookingDateTimeFrom": _w3c(de), "bookingDateTimeTo": _w3c(ate),
-                      "limit": 100, "offset": offset}
-            if salas:
-                params["roomId[]"] = ",".join(str(s) for s in salas)
-            dados = await self._get("/room/bookings", params)
-            if isinstance(dados, list):
-                lista, pag = dados, {}
-            else:
-                lista, pag = dados.get("data") or [], dados.get("pagination") or {}
-            out.extend(lista)
-            if not pag.get("hasNext") or not lista:
-                return out
-            offset += len(lista)
-
-    async def nome_cliente(self, cliente_id: int) -> str:
-        d = await self._get(f"/customer/{cliente_id}")
-        d = d.get("data", d) if isinstance(d, dict) else {}
-        return (d.get("tradeName") or d.get("name") or d.get("firstName") or "").strip()
-
-
-async def _nomes_clientes(cli: ClienteConexa, ids: set[int]) -> dict[int, str]:
+async def _nomes_clientes(gw: ClienteGwapi, ids: set[int]) -> dict[int, str]:
     limite = agora() - timedelta(days=7)
     with sessao() as s:
         cache = {c.id: c for c in s.scalars(select(Cliente).where(Cliente.id.in_(ids)))}
     nomes = {i: c.nome for i, c in cache.items() if c.nome}
-    for i in ids:
+    for i in sorted(ids):
         if i in cache and cache[i].atualizado_em > limite and cache[i].nome:
             continue
         try:
-            nome = await cli.nome_cliente(i)
-        except (ErroConexa, httpx.HTTPError) as e:
-            log.warning("cliente %s: %s", i, e)
+            r = await gw.invocar(GWAPI_OP_CLIENTE, {"customerId": i}, GWAPI_OP_CLIENTE_VERSAO)
+        except ErroGwapi as e:
+            log.warning("nome do cliente %s indisponível: %s", i, e)
+            if e.status in (401, 403, 404):
+                break  # erro de contrato: não adianta insistir nos outros
             continue
+        nome = str((r.rows[0] if r.rows else {}).get("name") or "").strip()
         nomes[i] = nome
         with sessao() as s:
             c = s.get(Cliente, i)
@@ -131,50 +93,57 @@ async def _nomes_clientes(cli: ClienteConexa, ids: set[int]) -> dict[int, str]:
 
 
 async def sincronizar(transport: httpx.AsyncBaseTransport | None = None) -> dict:
-    """Puxa as reservas de hoje até hoje + N dias e atualiza o banco. Devolve um resumo."""
+    """Lê as reservas de hoje até hoje + N dias pelo gwapi e atualiza o banco. Devolve um resumo."""
     if estado["rodando"]:
         return {"ok": False, "erro": "Sincronização já em andamento."}
     estado["rodando"] = True
     try:
-        salas = [int(x) for x in re.findall(r"\d+", ajustes.ler("conexa_salas"))]
+        salas = {int(x) for x in re.findall(r"\d+", ajustes.ler("conexa_salas"))}
         hoje = agora().replace(hour=0, minute=0, second=0)
-        de, ate = hoje, hoje + timedelta(days=ajustes.ler_int("sync_dias"), hours=23, minutes=59, seconds=59)
-        cli = ClienteConexa(ajustes.ler("conexa_base_url"), ajustes.ler("conexa_token"),
-                            transport or TRANSPORTE_TESTE)
+        ate = hoje + timedelta(days=ajustes.ler_int("sync_dias"))
+        gw = ClienteGwapi(transport=transport or TRANSPORTE_TESTE)
         try:
-            reservas = await cli.reservas(de, ate, salas)
-            reservas = [r for r in reservas if not salas or int((r.get("place") or {}).get("id") or 0) in salas]
-            nomes = await _nomes_clientes(cli, {int(r["customerId"]) for r in reservas if r.get("customerId")})
+            r = await gw.invocar(GWAPI_OP_RESERVAS, {"de": hoje.date().isoformat(), "ate": ate.date().isoformat()},
+                                 GWAPI_OP_RESERVAS_VERSAO)
+            estado["ultimo_request_id"] = r.request_id
+            reservas = [x for x in r.rows if not salas or int(x.get("roomId") or 0) in salas]
+            # se a operação já traz customerName (JOIN no SQL), não precisa da segunda chamada
+            nomes = await _nomes_clientes(gw, {int(x["customerId"]) for x in reservas
+                                               if x.get("customerId") and not x.get("customerName")})
         finally:
-            await cli.fechar()
-        resumo = _gravar(reservas, nomes, de)
-        estado.update(ultima_sync=agora().isoformat(), ultimo_erro="", ultima_qtd=len(reservas))
-        return {"ok": True, **resumo}
-    except (ErroConexa, httpx.HTTPError) as e:
-        estado["ultimo_erro"] = str(e)
-        log.error("sincronização: %s", e)
-        return {"ok": False, "erro": str(e)}
+            await gw.fechar()
+        # maxRows corta sem avisar (§5.2): com o teto atingido, a lista pode estar incompleta
+        truncado = r.row_count >= GWAPI_MAX_ROWS
+        aviso = (f"O gwapi devolveu {r.row_count} linhas (teto maxRows) — a lista pode estar incompleta; "
+                 f"reduza os dias à frente ou renegocie o maxRows.") if truncado else ""
+        resumo = _gravar(reservas, nomes, hoje, ate + timedelta(days=1), marcar_sumidas=not truncado)
+        estado.update(ultima_sync=agora().isoformat(), ultimo_erro="", ultimo_aviso=aviso,
+                      ultima_qtd=len(reservas))
+        return {"ok": True, "aviso": aviso, **resumo}
+    except ErroGwapi as e:
+        estado["ultimo_erro"] = str(e) + (f" · request-id {e.request_id}" if e.request_id else "")
+        log.error("sincronização: %s", estado["ultimo_erro"])
+        return {"ok": False, "erro": estado["ultimo_erro"]}
     finally:
         estado["rodando"] = False
 
 
-def _gravar(reservas: list[dict], nomes: dict[int, str], de: datetime) -> dict:
+def _gravar(reservas: list[dict], nomes: dict[int, str], de: datetime, ate: datetime, marcar_sumidas=True) -> dict:
     novos = alterados = cancelados = 0
     vistos = set()
     with sessao() as s:
         for r in reservas:
             cid = int(r.get("bookingId") or r.get("id"))
             vistos.add(cid)
-            place = r.get("place") or {}
-            obs = r.get("notes") or ""
-            extra = ler_observacoes(obs)
-            cancel = (r.get("isActive") is False) or (r.get("status") in STATUS_CANCELADO)
+            notes = r.get("notes") or ""
+            extra = ler_observacoes(notes)
+            cancel = (not _bool(r.get("isActive", True))) or (r.get("status") in STATUS_CANCELADO)
             campos = dict(
-                sala_id=place.get("id"), sala_nome=place.get("name") or "",
+                sala_id=int(r["roomId"]) if r.get("roomId") else None, sala_nome=r.get("roomName") or "",
                 cliente_id=r.get("customerId"),
-                cliente_nome=nomes.get(int(r.get("customerId") or 0), ""),
+                cliente_nome=(r.get("customerName") or nomes.get(int(r.get("customerId") or 0), "")).strip(),
                 inicio=_local(r["startTime"]), fim=_local(r["finalTime"]),
-                status_conexa=r.get("status") or "", cancelado=cancel, observacoes=obs,
+                status_conexa=r.get("status") or "", cancelado=cancel, observacoes=mascarar(notes),
                 tipo=extra.get("tipo", ""), pessoas=extra.get("pessoas", ""))
             a = s.scalar(select(Agendamento).where(Agendamento.conexa_id == cid))
             if not a:
@@ -198,11 +167,12 @@ def _gravar(reservas: list[dict], nomes: dict[int, str], de: datetime) -> dict:
                 setattr(a, k, v)
             if not a.nivel_manual:
                 a.nivel_exigido = nivel_para_tipo(a.tipo, a.sala_nome)
-        # reservas que sumiram do Conexa dentro da janela consultada
-        for a in s.scalars(select(Agendamento).where(
-                Agendamento.origem == "conexa", Agendamento.inicio >= de, Agendamento.cancelado.is_(False))):
-            if a.conexa_id not in vistos:
-                a.cancelado, a.status_conexa = True, "removida"
-                cancelados += 1
-                s.add(Historico(texto=f"Reserva {a.conexa_id} sumiu do Conexa — marcada como cancelada"))
+        if marcar_sumidas:
+            for a in s.scalars(select(Agendamento).where(
+                    Agendamento.origem == "conexa", Agendamento.inicio >= de, Agendamento.inicio < ate,
+                    Agendamento.cancelado.is_(False))):
+                if a.conexa_id not in vistos:
+                    a.cancelado, a.status_conexa = True, "removida"
+                    cancelados += 1
+                    s.add(Historico(texto=f"Reserva {a.conexa_id} sumiu do Conexa — marcada como cancelada"))
     return {"novos": novos, "alterados": alterados, "cancelados": cancelados, "total": len(reservas)}

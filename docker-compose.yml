@@ -1,0 +1,31 @@
+# FlexCast Escala no appstack (10.20.1.34) — padrão do runbook: Caddy próprio em porta livre, rede bridge,
+# sem porta default de produção. Subir sempre pelo ./deploy.sh --env-file .env.hml|.env.prod
+name: flexcast-escala-${ENV_SLUG:?defina ENV_SLUG (hml ou prod) no arquivo .env}
+
+services:
+  app:
+    build: .
+    image: flexcast-escala:${ENV_SLUG}
+    env_file: ${ENV_FILE:?use ./deploy.sh --env-file .env.hml|.env.prod}
+    restart: unless-stopped
+    networks: [escala]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if b'\"ok\"' in urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).read() else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [app]
+    ports:
+      - "${APP_HTTP_PORT:?defina APP_HTTP_PORT no arquivo .env}:80"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+    networks: [escala]
+
+networks:
+  escala:
+    driver: bridge

@@ -34,9 +34,10 @@ def agora() -> datetime:
 class Usuario(Base):
     __tablename__ = "usuarios"
     id: Mapped[int] = mapped_column(primary_key=True)
+    sub: Mapped[str] = mapped_column(String(80), unique=True, index=True)  # id do usuário no Keycloak
     nome: Mapped[str] = mapped_column(String(120))
-    email: Mapped[str] = mapped_column(String(200), unique=True, index=True)
-    senha_hash: Mapped[str] = mapped_column(String(300))
+    email: Mapped[str] = mapped_column(String(200), default="")
+    # vem das roles do Keycloak a cada login (escala:chefe / escala:operador)
     papel: Mapped[str] = mapped_column(String(20), default="operador")  # chefe | operador
     opera: Mapped[bool] = mapped_column(Boolean, default=True)  # entra na escala (o chefe também pode operar)
     nivel: Mapped[int] = mapped_column(Integer, default=1)  # 1 iniciante · 2 pleno · 3 sênior
@@ -114,6 +115,15 @@ class Cliente(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     nome: Mapped[str] = mapped_column(String(200), default="")
     atualizado_em: Mapped[datetime] = mapped_column(DateTime, default=agora)
+
+
+class Sessao(Base):
+    """Sessão do app depois do login no Keycloak. O cookie guarda só o id; aqui fica o hash dele."""
+    __tablename__ = "sessoes"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)  # sha256 do id do cookie
+    usuario_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id", ondelete="CASCADE"), index=True)
+    id_token: Mapped[str] = mapped_column(Text, default="")  # para o logout no Keycloak
+    expira_em: Mapped[datetime] = mapped_column(DateTime, index=True)
 
 
 class Ajuste(Base):

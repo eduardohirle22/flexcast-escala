@@ -5,3 +5,4 @@ httpx==0.29.0
 itsdangerous==2.2.0
 tzdata==2026.6
 psycopg[binary]==3.3.10
+pyjwt[crypto]==2.15.1

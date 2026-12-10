@@ -1,17 +1,27 @@
 # FlexCast Escala — guia para o Claude
 
 App web (FastAPI + HTML/JS sem build) para a agenda dos estúdios e a escala dos operadores da FlexCast.
-Interface e mensagens em português do Brasil. Identidade visual FlexCast (tokens em `web/css/app.css`,
-logo em `web/img/` — não recolorir/redesenhar).
+Interface, mensagens, commits e docs em português do Brasil. Identidade visual **FlexCast** (Verde Flex #21A179,
+Preto #111111, Montserrat/Poppins/Inter embutidas; tokens em `web/css/app.css`, logo em `web/img/` — não recolorir).
 
-- `app/main.py` — API `/api/...` e front-end; ciclo de sincronização com o Conexa em segundo plano.
-- `app/conexa.py` — cliente da API v2 do Conexa (`/room/bookings`, `/customer/{id}`) e gravação no banco.
-- `app/escala.py` — disponibilidade (semana padrão + exceções) e distribuição automática.
-- `app/db.py` — modelos SQLAlchemy (SQLite local, Postgres na nuvem via `DATABASE_URL`).
-- `app/ajustes.py` — configurações editáveis na tela; o token do Conexa nunca volta ao navegador.
-- `web/js/app.js` — telas: Agenda (chefe), Minha escala, Disponibilidade, Equipe, Configurações.
-- Testes: `.venv\Scripts\python.exe -m pytest -q tests` (simulador do Conexa em `tests/mock_conexa.py`).
+## Padrões BR.Offices (obrigatórios)
+- Dados de terceiros (Conexa) **só pelo gwapi**: `app/gwapi.py` (HMAC: chave hex usada como string, PATH com query,
+  nonce novo a cada tentativa, só os 4 headers X-GWAPI-*, timeout 35 s, retry só 429/5xx, logar request-id e nunca payload).
+- Login **só pelo Keycloak** (`app/auth.py`): code + PKCE S256, client confidencial, sessão no servidor, deny-by-default.
+- Segredos só em env (hex). Em `ENVIRONMENT=HML|PROD` o app aborta se faltar algum (`app/config.py`).
+- Deploy: `docker-compose.yml` + `deploy/Caddyfile` + `deploy.sh --env-file .env.hml|.env.prod` no appstack.
+  O agente não faz deploy em produção: prepara e reporta os comandos.
+- Mudanças de banco sempre aditivas (o app usa `create_all`; não renomear/remover colunas).
 
-Regras: endpoints que dependem de papel usam `so_chefe`; horários são guardados como hora local do
-estúdio (America/Sao_Paulo) sem fuso; datas para o Conexa vão no formato `Y-m-d\TH:i:sP`.
-Git: trabalhar na branch `testes`; só levar para a `main` com os testes passando.
+## Estrutura
+- `app/main.py` — rotas `/auth/*` (OIDC), `/api/...`, `/health`, front-end; ciclo de leitura do Conexa.
+- `app/conexa.py` — operações do gwapi → tabela de agendamentos (cancelamentos, mudanças, truncamento por maxRows).
+- `app/escala.py` — disponibilidade e distribuição automática. `app/db.py` — modelos. `app/ajustes.py` — configs não secretas.
+- `web/js/app.js` — telas Agenda, Minha escala, Disponibilidade, Equipe, Configurações.
+- `tests/` — `mock_keycloak.py`, `mock_gwapi.py` (confere HMAC), `test_app.py`, `demo_local.py`.
+
+## Verificação e Git
+- `.venv\Scripts\python.exe -m pytest -q tests` precisa passar inteiro. Testes novos têm que provar que conseguem falhar.
+- Remoto: `git@gitlab.broffices.com.br:broffices1/flexcast-escala.git`. `main` protegida: trabalhar em branch
+  (`testes` ou por área), merge request com descrição preenchida, squash, Conventional Commits em português.
+- Registrar decisões em `HISTORY.md` e pendências em `DECISOES_PENDENTES.md`.
