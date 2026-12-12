@@ -24,6 +24,8 @@ Preto #111111, Montserrat/Poppins/Inter embutidas; tokens em `web/css/app.css`, 
 
 ## Verificação e Git
 - `.venv\Scripts\python.exe -m pytest -q tests` precisa passar inteiro. Testes novos têm que provar que conseguem falhar.
-- Remoto: `git@gitlab.broffices.com.br:broffices1/flexcast-escala.git`. `main` protegida: trabalhar em branch
-  (`testes` ou por área), merge request com descrição preenchida, squash, Conventional Commits em português.
+- Remoto `origin` (por enquanto): https://github.com/eduardohirle22/flexcast-escala. Remoto `gitlab`
+  (`git@gitlab.broffices.com.br:broffices1/flexcast-escala.git`) fica para quando o acesso SSH ao GitLab funcionar.
+- Fluxo: trabalhar na `testes` (commit + push); só com os testes passando, `git switch main` +
+  `git merge --ff-only testes` + push. Nunca commitar direto na `main`. Conventional Commits em português.
 - Registrar decisões em `HISTORY.md` e pendências em `DECISOES_PENDENTES.md`.
