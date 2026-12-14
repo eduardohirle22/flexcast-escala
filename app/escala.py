@@ -293,6 +293,16 @@ def candidatos(sit: Situacao, ag: Agendamento, t: Turno | None = None) -> list[d
         chave = (op.papel == "chefe", op.prioridade or 0, not sit.emendado(op.id, ag, t), sit.minutos_dia(op.id),
                  abs(op.nivel - ag.nivel_exigido), sit.minutos_semana.get(op.id, 0), op.nome)
         out.append({"op": op, "apto": motivo is None, "motivo": motivo or "", "chave": chave})
+    # equilíbrio na semana: quem já tem `faixa` horas a mais que o operador apto com menos horas passa a vez
+    try:
+        faixa = int(float(ajustes.ler("equilibrio_semana_horas") or 0) * 60)
+    except ValueError:
+        faixa = 0
+    semana = [sit.minutos_semana.get(c["op"].id, 0) for c in out if c["apto"] and c["op"].papel != "chefe"]
+    menor = min(semana, default=0)
+    for c in out:
+        a_frente = bool(faixa) and sit.minutos_semana.get(c["op"].id, 0) - menor >= faixa
+        c["chave"] = c["chave"][:1] + (a_frente,) + c["chave"][1:]
     out.sort(key=lambda c: (not c["apto"], c["chave"]))
     return out
 

@@ -26,6 +26,8 @@ PADROES: dict[str, str] = {
     "turno_max_horas": "4",
     "teto_horas_dia": "8",  # acima disso no dia, a gravação vai para o próximo da fila (0 desliga)
     "turno_passagem_min": "15",
+    # quem já tem essas horas a mais na semana que o colega disponível com menos horas passa a vez (0 desliga)
+    "equilibrio_semana_horas": "4",
 }
 
 

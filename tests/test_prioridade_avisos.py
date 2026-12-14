@@ -18,7 +18,10 @@ RAIZ = Path(__file__).resolve().parent.parent
 @pytest.fixture(scope="module", autouse=True)
 def _tabelas():
     criar_tabelas()
-    ajustes.gravar({"turno_max_horas": "0", "teto_horas_dia": "8"})
+    # aqui se testa a fila pura; o equilíbrio na semana tem seus próprios testes (test_equilibrio.py)
+    ajustes.gravar({"turno_max_horas": "0", "teto_horas_dia": "8", "equilibrio_semana_horas": "0"})
+    yield
+    ajustes.gravar({"equilibrio_semana_horas": "4"})
 
 
 # ------------------------------------------------------------------ Task 1: admin

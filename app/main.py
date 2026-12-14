@@ -766,6 +766,14 @@ async def gravar_config(dados: dict, u: Usuario = Depends(so_chefe)):
         except ValueError:
             raise HTTPException(400, "Horas por turno: 0 (desliga o revezamento) ou pelo menos 1.")
         dados["turno_max_horas"] = f"{horas:g}"
+    if "equilibrio_semana_horas" in dados:
+        try:
+            eq = float(str(dados["equilibrio_semana_horas"]).replace(",", "."))
+            if not math.isfinite(eq) or eq < 0 or 0 < eq < 1 or eq > 60:
+                raise ValueError
+        except ValueError:
+            raise HTTPException(400, "Equilíbrio na semana: 0 (desliga) ou entre 1 e 60 horas.")
+        dados["equilibrio_semana_horas"] = f"{eq:g}"
     for k in ("sync_intervalo_min", "sync_dias", "folga_antes_min", "folga_depois_min", "turno_passagem_min"):
         if k in dados:
             try:

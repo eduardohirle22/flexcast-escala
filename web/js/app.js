@@ -811,6 +811,8 @@ async function telaConfig() {
       </div>
       <div class="field"><label>Teto de horas por pessoa no dia (0 desliga)</label><input name="teto_horas_dia" type="number" min="0" max="24" step="0.5" value="${esc(c.teto_horas_dia)}"></div>
       <p class="small muted">Ninguém é escalado automaticamente além do teto: a gravação vai para o próximo da fila (Equipe) e, se ninguém couber, fica “falta operador”. Escalar acima do teto só à mão, com confirmação.</p>
+      <div class="field"><label>Equilíbrio na semana, em horas (0 desliga)</label><input name="equilibrio_semana_horas" type="number" min="0" max="60" step="0.5" value="${esc(c.equilibrio_semana_horas)}"></div>
+      <p class="small muted">Quem já tem essas horas a mais na semana do que o colega disponível com menos horas passa a vez. Entre os que estão equilibrados, vale a ordem da fila.</p>
       <p class="small muted">Reserva mais longa que isso é dividida em turnos de tamanho parecido, cada um com um operador. Ninguém pega dois turnos seguidos.</p>
       <h3>Reservas sem operador</h3>
       <div class="field"><label>Palavras na descrição que indicam “só espaço” (separadas por vírgula)</label>
