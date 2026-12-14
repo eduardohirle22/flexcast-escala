@@ -11,7 +11,7 @@ valendo; a distribuição divide as horas por igual, e a FlexCast quer uma ordem
 ## Abordagens consideradas
 - **Fila estrita sem teto**: o 1º pega tudo que puder. Descartada pelo Eduardo (cansaço em dias cheios).
 - **Fila com teto de horas/dia (escolhida)**: a ordem manda; quem já passaria do teto no dia vai para o fim, atrás
-  até do último da fila. Se ninguém abaixo do teto puder, o app ainda escala acima do teto e marca o aviso.
+  até do último da fila. Se ninguém abaixo do teto puder, o app ainda escala acima do teto e marca o aviso. **Revisto pelo Eduardo:** teto rígido — ninguém é sobrecarregado; sem ninguém dentro do teto, fica "falta operador" e o admin decide. Admins que operam vêm sempre depois de todos os operadores.
 - **Pesos por operador**: mais flexível, difícil de entender e de ajustar. Descartada.
 
 ## Regras

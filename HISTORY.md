@@ -56,6 +56,6 @@ espaço" (só aluguel) ou "ausência da equipe" (bloqueio) não recebem operador
 Pedido do Eduardo. Nas telas, mensagens e documentos o papel se chama **Admin**; internamente o valor continua
 `chefe` (banco, API, roles `escala:chefe` do Keycloak), para não quebrar a ligação com o Keycloak.
 Distribuição: entre os aptos, quem fica dentro do teto de horas do dia (`teto_horas_dia`, padrão 8 h) vem primeiro, na
-ordem da fila definida pelo admin em Equipe; quem passaria do teto só entra se ninguém dentro do teto puder.
+ordem da fila definida pelo admin em Equipe; ninguém é escalado automaticamente além do teto (sem ninguém livre, fica "falta operador" para o admin decidir). Admins que também operam vêm sempre depois de todos os operadores.
 Mudança de horário, estúdio, descrição ou cancelamento de uma reserva escalada gera aviso no card do operador e
 volta a pedir o "Estou ciente". Ver docs/superpowers/specs/2026-12-14-prioridade-avisos-admin-design.md.

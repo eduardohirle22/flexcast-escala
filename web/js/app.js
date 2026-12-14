@@ -547,7 +547,7 @@ async function telaEquipe() {
         <td class="acoes"><button class="btn ghost sm" data-ed="${p.id}">Editar</button>
           ${LOCAL() ? `<button class="btn ghost sm" data-senha="${p.id}">${p.login ? 'Senha' : 'Criar login'}</button>` : ''}</td></tr>`).join('')}
     </table></div>
-    <p class="small muted"><b>Fila:</b> na sugestão automática, o 1º recebe as gravações que puder; o seguinte só o que o anterior não pode, e assim por diante. Quem passaria do teto de horas do dia (Configurações) vai para o fim da fila naquele dia.</p>
+    <p class="small muted"><b>Fila:</b> na sugestão automática, o 1º recebe as gravações que puder; o seguinte só o que o anterior não pode, e assim por diante. Ninguém recebe sozinho além do teto de horas do dia (Configurações): sem ninguém livre, a gravação fica “falta operador” para você decidir. Admins que também operam vêm sempre depois de todos os operadores.</p>
     <p class="small muted">O nível define quais gravações a pessoa recebe na sugestão automática (lives e transmissões pedem nível 2 por padrão — ajuste em Configurações).</p>`;
   const achar = id => lista.find(p => p.id === +id);
   $app.querySelectorAll('[data-ed]').forEach(b => b.onclick = () => formPessoa(achar(b.dataset.ed)));
@@ -707,7 +707,7 @@ async function telaConfig() {
         <div class="field"><label>Passagem entre turnos (min)</label><input name="turno_passagem_min" type="number" min="0" value="${esc(c.turno_passagem_min)}"></div>
       </div>
       <div class="field"><label>Teto de horas por pessoa no dia (0 desliga)</label><input name="teto_horas_dia" type="number" min="0" max="24" step="0.5" value="${esc(c.teto_horas_dia)}"></div>
-      <p class="small muted">Acima do teto, a gravação vai para o próximo da fila (Equipe). Só passa do teto se ninguém mais puder.</p>
+      <p class="small muted">Ninguém é escalado automaticamente além do teto: a gravação vai para o próximo da fila (Equipe) e, se ninguém couber, fica “falta operador”. Escalar acima do teto só à mão, com confirmação.</p>
       <p class="small muted">Reserva mais longa que isso é dividida em turnos de tamanho parecido, cada um com um operador. Ninguém pega dois turnos seguidos.</p>
       <h3>Reservas sem operador</h3>
       <div class="field"><label>Palavras na descrição que indicam “só espaço” (separadas por vírgula)</label>

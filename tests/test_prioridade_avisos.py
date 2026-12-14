@@ -94,7 +94,8 @@ def test_teto_passa_para_o_proximo(chefe, fila):
     assert "teto" not in c["motivo"]  # a gravação que ela já tem não conta duas vezes
 
 
-def test_acima_do_teto_so_se_ninguem_mais(chefe, fila):
+def test_ninguem_passa_do_teto_sozinho(chefe, fila):
+    """Sem ninguém dentro do teto, a gravação fica sem operador (o admin decide) — nunca sobrecarrega."""
     dom = date(2027, 3, 28)
     from app.db import Excecao
     with sessao() as s:  # só a Fila A trabalha neste domingo
@@ -102,11 +103,37 @@ def test_acima_do_teto_so_se_ninguem_mais(chefe, fila):
             if u.nome != "Fila A":
                 s.add(Excecao(usuario_id=u.id, data=dom.isoformat(), disponivel=False, motivo="teste"))
     _gravar(_reserva(95020, "09:00", "15:00", dom), _reserva(95021, "16:00", "19:00", dom, sala=2139))
-    escala.distribuir_dia(dom)
-    assert _quem(95021) == ["Fila A"]
+    r = escala.distribuir_dia(dom)
+    assert _quem(95020) == ["Fila A"] and _quem(95021) == []
+    assert any(x["agendamento_id"] for x in r["sem_operador"])
     a = next(x for x in chefe.get(f"/api/agenda?data={dom}").json()["agendamentos"] if x["conexa_id"] == 95021)
     c = next(c for c in a["candidatos"] if c["nome"] == "Fila A")
-    assert c["apto"] and "teto" in c["motivo"]
+    assert c["apto"] is False and "teto" in c["motivo"]
+
+
+def test_admin_so_opera_depois_dos_operadores(chefe, fila):
+    from app.db import DisponibilidadeSemanal, Excecao
+    dom = date(2027, 4, 11)
+    with sessao() as s:
+        adm = s.query(Usuario).filter_by(nome="Fila Admin").first()
+        if not adm:
+            adm = Usuario(sub="f:adm", nome="Fila Admin", papel="chefe", opera=True, nivel=3)
+            s.add(adm)
+            s.flush()
+            s.add(DisponibilidadeSemanal(usuario_id=adm.id, dia_semana=6, inicio="07:00", fim="23:00"))
+        adm_id = adm.id
+    # mesmo em 1º na fila, o admin vem depois de qualquer operador
+    chefe.put("/api/equipe/ordem", json={"ids": [adm_id] + [fila[n] for n in FILA]})
+    _gravar(_reserva(95040, "10:00", "12:00", dom))
+    escala.distribuir_dia(dom)
+    assert _quem(95040) == ["Fila A"]
+    with sessao() as s:  # operadores de folga → aí sim o admin
+        for u in s.query(Usuario).all():
+            if u.papel != "chefe":
+                s.add(Excecao(usuario_id=u.id, data=dom.isoformat(), disponivel=False, motivo="teste"))
+    escala.distribuir_dia(dom, refazer_sugestoes=True)
+    assert _quem(95040) == ["Fila Admin"]
+    chefe.put("/api/equipe/ordem", json={"ids": [fila[n] for n in FILA]})
 
 
 def test_teto_zero_desliga(chefe, fila):

@@ -256,15 +256,13 @@ def candidatos(sit: Situacao, ag: Agendamento, t: Turno | None = None) -> list[d
         motivo = sit.motivo_inapto(op, ag, t)
         outras = sum(int((f - i).total_seconds() // 60) for i, f, ag_id, _, tr in sit.ocupacao.get(op.id, [])
                      if (ag_id, tr) != (ag.id, t.indice))  # a própria vaga não conta duas vezes
-        acima = bool(teto) and outras + dur > teto
-        # fila do admin manda; quem passaria do teto do dia só entra se ninguém dentro do teto puder
-        chave = (acima, op.prioridade or 0, not sit.emendado(op.id, ag, t), sit.minutos_dia(op.id),
+        if motivo is None and teto and outras + dur > teto:
+            # ninguém é sobrecarregado pela distribuição; o admin ainda pode escalar à mão (com confirmação)
+            motivo = f"passaria do teto de {teto / 60:g} h no dia"
+        # operadores na ordem da fila; admins (que também operam) só depois de todos os operadores
+        chave = (op.papel == "chefe", op.prioridade or 0, not sit.emendado(op.id, ag, t), sit.minutos_dia(op.id),
                  abs(op.nivel - ag.nivel_exigido), sit.minutos_semana.get(op.id, 0), op.nome)
-        if motivo is None and acima:
-            aviso = f"acima do teto de {teto / 60:g} h no dia"
-        else:
-            aviso = motivo or ""
-        out.append({"op": op, "apto": motivo is None, "motivo": aviso, "chave": chave})
+        out.append({"op": op, "apto": motivo is None, "motivo": motivo or "", "chave": chave})
     out.sort(key=lambda c: (not c["apto"], c["chave"]))
     return out
 

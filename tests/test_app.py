@@ -53,7 +53,7 @@ def _sem_revezamento():
     # estes testes conferem a escala sem turnos (limite 0 = não divide); os turnos têm o próprio arquivo
     from app.db import criar_tabelas
     criar_tabelas()
-    ajustes.gravar({"turno_max_horas": "0"})
+    ajustes.gravar({"turno_max_horas": "0", "teto_horas_dia": "0"})  # sem turnos e sem teto
 
 
 @pytest.fixture(scope="module")

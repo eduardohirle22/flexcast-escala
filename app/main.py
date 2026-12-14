@@ -606,8 +606,8 @@ async def redefinir_senha(uid: int, dados: NovaSenha, u: Usuario = Depends(so_ch
 @app.get("/api/usuarios")
 async def listar_usuarios(u: Usuario = Depends(so_chefe)):
     with sessao() as s:
-        return [_usuario(x) for x in s.scalars(select(Usuario).order_by(
-            Usuario.ativo.desc(), Usuario.prioridade, Usuario.nome))]
+        return [_usuario(x) for x in s.scalars(select(Usuario).order_by(  # admins sempre depois dos operadores
+            Usuario.ativo.desc(), Usuario.papel == "chefe", Usuario.prioridade, Usuario.nome))]
 
 
 class OrdemFila(BaseModel):
@@ -622,6 +622,9 @@ async def ordenar_fila(dados: OrdemFila, u: Usuario = Depends(so_chefe)):
         por_id = {x.id: x for x in todos}
         pedidos = [por_id[i] for i in dict.fromkeys(dados.ids) if i in por_id]
         resto = [x for x in todos if x not in pedidos]
+        # admins (que também operam) ficam sempre depois de todos os operadores
+        pedidos = [x for x in pedidos if x.papel != "chefe"] + [x for x in pedidos if x.papel == "chefe"]
+        resto = [x for x in resto if x.papel != "chefe"] + [x for x in resto if x.papel == "chefe"]
         for pos, x in enumerate(pedidos + resto, start=1):
             x.prioridade = pos
         s.add(Historico(usuario_id=u.id, texto=f"{u.nome} reordenou a fila de prioridade: "
