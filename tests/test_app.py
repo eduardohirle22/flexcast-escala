@@ -48,6 +48,14 @@ def entrar(usuario: str | None) -> TestClient:
     return c
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _sem_revezamento():
+    # estes testes conferem a escala sem turnos (limite 0 = não divide); os turnos têm o próprio arquivo
+    from app.db import criar_tabelas
+    criar_tabelas()
+    ajustes.gravar({"turno_max_horas": "0"})
+
+
 @pytest.fixture(scope="module")
 def chefe():
     return entrar("chefe")

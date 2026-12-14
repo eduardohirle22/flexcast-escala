@@ -178,3 +178,8 @@ td.acoes, td.mono { white-space: nowrap; }
 }
 .card.semop { border-left-color: var(--border); opacity: .85; }
 .chip.semop { border-color: var(--gray, #8a8a8a); color: var(--gray, #c8c8c8); }
+.turno + .turno { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border); }
+.turno-tit { font: 500 12px var(--font-sub, Poppins, sans-serif); color: var(--green, #21A179); margin-bottom: 6px; letter-spacing: .4px; }
+.turno-meu { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; padding: 8px 10px; border-radius: 8px;
+  background: rgba(33, 161, 121, .1); border: 1px solid rgba(33, 161, 121, .4); font-size: 13px; }
+.turno-meu b { width: 100%; color: var(--green, #21A179); }

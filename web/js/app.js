@@ -236,10 +236,22 @@ function cardAgendamento(a) {
   const falta = !a.cancelado && a.atribuicoes.length < a.necessarios;
   const sug = a.atribuicoes.some(t => t.estado === 'sugerida');
   const cls = a.cancelado ? 'cancel' : semOp ? 'semop' : falta ? 'falta' : sug ? 'sug' : 'ok';
-  const slots = [];
-  for (let i = 0; i < Math.max(a.operadores_necessarios, a.atribuicoes.length); i++) slots.push(a.atribuicoes[i] || null);
-  const opcoes = sel => `<option value="">— sem operador —</option>` + (a.candidatos || []).map(c =>
+  const turnos = a.turnos && a.turnos.length ? a.turnos : [{ indice: 1, total: 1, inicio: a.inicio, fim: a.fim, atribuicoes: a.atribuicoes, candidatos: a.candidatos }];
+  const opcoes = (cands, sel) => `<option value="">— sem operador —</option>` + (cands || []).map(c =>
     `<option value="${c.id}" ${sel === c.id ? 'selected' : ''}>${c.apto ? '✓' : '✗'} ${esc(c.nome)} (N${c.nivel})${c.motivo ? ' — ' + esc(c.motivo) : ''}</option>`).join('');
+  const blocoTurno = tr => {
+    const slots = [];
+    for (let i = 0; i < Math.max(a.necessarios, tr.atribuicoes.length); i++) slots.push(tr.atribuicoes[i] || null);
+    return `<div class="turno" data-turno="${tr.indice}">
+      ${tr.total > 1 ? `<div class="turno-tit">Turno ${tr.indice} de ${tr.total} · ${hm(tr.inicio)}–${hm(tr.fim)}</div>` : ''}
+      ${slots.map((at, i) => `
+        <div class="op">
+          <select data-slot="${i}">${opcoes(tr.candidatos, at ? at.operador_id : null)}</select>
+          ${at ? `<span class="chip ${at.estado === 'confirmada' ? 'g' : ''}">${at.estado === 'confirmada' ? 'confirmada' : 'sugerida'}</span>` : ''}
+          ${at && at.estado === 'confirmada' ? (at.ciente ? '<span class="chip g">operador ciente</span>' : '<span class="chip">aguardando ciente</span>') : ''}
+          ${at && at.telefone ? `<a class="btn ghost sm" target="_blank" rel="noopener" href="${esc(whatsapp(at.telefone, mensagemWhats(a)))}">WhatsApp</a>` : ''}
+        </div>`).join('')}</div>`;
+  };
   return `
   <div class="card ${cls}" data-id="${a.id}">
     <div class="card-top">
@@ -261,13 +273,8 @@ function cardAgendamento(a) {
       <button class="btn ghost sm" data-forcar="1">Precisa de operador</button></div>` : ''}
     ${a.cancelado || semOp ? '' : `
     <div class="ops">
-      ${slots.map((t, i) => `
-        <div class="op">
-          <select data-slot="${i}">${opcoes(t ? t.operador_id : null)}</select>
-          ${t ? `<span class="chip ${t.estado === 'confirmada' ? 'g' : ''}">${t.estado === 'confirmada' ? 'confirmada' : 'sugerida'}</span>` : ''}
-          ${t && t.estado === 'confirmada' ? (t.ciente ? '<span class="chip g">operador ciente</span>' : '<span class="chip">aguardando ciente</span>') : ''}
-          ${t && t.telefone ? `<a class="btn ghost sm" target="_blank" rel="noopener" href="${esc(whatsapp(t.telefone, mensagemWhats(a)))}">WhatsApp</a>` : ''}
-        </div>`).join('')}
+      ${turnos.length > 1 ? `<div class="small muted">Reserva longa: ${turnos.length} turnos em revezamento.</div>` : ''}
+      ${turnos.map(blocoTurno).join('')}
       <div class="row">
         ${sug ? '<button class="btn sm" data-acao="confirmar">✓ Confirmar</button>' : ''}
       </div>
@@ -294,18 +301,22 @@ function mensagemWhats(a) {
 function ligarCards(lista) {
   $app.querySelectorAll('.card[data-id]').forEach(card => {
     const a = lista.find(x => x.id === +card.dataset.id);
-    const enviar = async estado => {
-      const ids = [...card.querySelectorAll('select[data-slot]')].map(s => +s.value).filter(Boolean);
-      if (new Set(ids).size !== ids.length) return toast('O mesmo operador aparece duas vezes.', true);
-      const r = await tentar(() => api('PUT', `/api/agendamentos/${a.id}/operadores`, { operador_ids: ids, estado }));
-      if (r) telaAgenda();
+    const enviarTurno = async (bloco, estado) => {
+      const ids = [...bloco.querySelectorAll('select[data-slot]')].map(s => +s.value).filter(Boolean);
+      if (new Set(ids).size !== ids.length) { toast('O mesmo operador aparece duas vezes.', true); return false; }
+      return !!(await tentar(() => api('PUT', `/api/agendamentos/${a.id}/operadores`,
+        { operador_ids: ids, estado, turno: +bloco.dataset.turno })));
     };
-    card.querySelectorAll('select[data-slot]').forEach(s => s.onchange = () => {
-      const c = (a.candidatos || []).find(c => c.id === +s.value);
+    card.querySelectorAll('.turno').forEach(bloco => bloco.querySelectorAll('select[data-slot]').forEach(s => s.onchange = async () => {
+      const tr = (a.turnos || []).find(x => x.indice === +bloco.dataset.turno) || a;
+      const c = (tr.candidatos || []).find(c => c.id === +s.value);
       if (c && !c.apto && !confirm(`${c.nome}: ${c.motivo}. Escalar mesmo assim?`)) { telaAgenda(); return; }
-      enviar('confirmada');
+      await enviarTurno(bloco, 'confirmada'); telaAgenda();
+    }));
+    card.querySelector('[data-acao=confirmar]')?.addEventListener('click', async () => {
+      for (const bloco of card.querySelectorAll('.turno')) if (!(await enviarTurno(bloco, 'confirmada'))) break;
+      telaAgenda();
     });
-    card.querySelector('[data-acao=confirmar]')?.addEventListener('click', () => enviar('confirmada'));
     card.querySelector('[data-forcar]')?.addEventListener('click', async () => {
       if (await tentar(() => api('PATCH', `/api/agendamentos/${a.id}`, { forcar_operador: true }))) telaAgenda();
     });
@@ -373,8 +384,13 @@ async function telaMinha() {
             ${a.cancelado ? '<span class="chip r">Cancelada</span>' : ''}
             ${a.tipo ? `<span class="chip">${esc(a.tipo)}</span>` : ''}
             ${a.pessoas ? `<span class="chip">Pessoas: ${esc(a.pessoas)}</span>` : ''}
-            ${colegas.length ? `<span class="chip">com ${esc(colegas.join(', '))}</span>` : ''}
+            ${colegas.length && !a.meu_turno ? `<span class="chip">com ${esc(colegas.join(', '))}</span>` : ''}
           </div>
+          ${(a.meus_turnos || []).filter(t => t.total > 1).map(t => `<div class="turno-meu">
+            <b>Seu turno: ${t.indice} de ${t.total} · ${hm(t.inicio)}–${hm(t.fim)}</b>
+            ${t.recebe_de ? `<span>recebe de ${esc(t.recebe_de)} às ${hm(t.inicio)}</span>` : '<span>abre o estúdio</span>'}
+            ${t.passa_para ? `<span>passa para ${esc(t.passa_para)} às ${hm(t.fim)}</span>` : '<span>fecha o estúdio</span>'}
+          </div>`).join('')}
           ${a.nota_chefe ? `<div class="det" style="color:var(--yellow)">Chefe: ${esc(a.nota_chefe)}</div>` : ''}
           ${a.observacoes ? `<details class="mais"><summary>Briefing do agendamento</summary><div class="det">${esc(a.observacoes)}</div></details>` : ''}
           ${a.cancelado ? '' : `<div class="row" style="margin-top:10px">${minha && minha.ciente
@@ -652,6 +668,17 @@ async function telaConfig() {
         <div class="field"><label>Preparação antes (min)</label><input name="folga_antes_min" type="number" min="0" value="${esc(c.folga_antes_min)}"></div>
         <div class="field"><label>Pós-gravação depois (min)</label><input name="folga_depois_min" type="number" min="0" value="${esc(c.folga_depois_min)}"></div>
       </div>
+      <h3>Revezamento em turnos</h3>
+      <div class="row">
+        <div class="field"><label>Horas por turno (0 desliga)</label><input name="turno_max_horas" type="number" min="0" step="0.5" value="${esc(c.turno_max_horas)}"></div>
+        <div class="field"><label>Passagem entre turnos (min)</label><input name="turno_passagem_min" type="number" min="0" value="${esc(c.turno_passagem_min)}"></div>
+      </div>
+      <p class="small muted">Reserva mais longa que isso é dividida em turnos de tamanho parecido, cada um com um operador. Ninguém pega dois turnos seguidos.</p>
+      <h3>Reservas sem operador</h3>
+      <div class="field"><label>Palavras na descrição que indicam “só espaço” (separadas por vírgula)</label>
+        <input name="palavras_so_espaco" style="width:100%" value="${esc(c.palavras_so_espaco)}"></div>
+      <div class="field"><label>Palavras que indicam bloqueio da equipe</label>
+        <input name="palavras_bloqueio" style="width:100%" value="${esc(c.palavras_bloqueio)}"></div>
       <div class="field"><label>Nível mínimo por palavra no tipo/sala (JSON) — ex.: {"live": 2, "transmiss": 2}</label>
         <textarea name="niveis_por_tipo" rows="3" style="width:100%">${esc(c.niveis_por_tipo)}</textarea></div>
       <div class="row"><span class="grow"></span><button class="btn">Salvar</button></div>

@@ -4,10 +4,13 @@ Regras da sugestão (passo 8 do mapeamento: a disponibilidade é automática, o 
 - o operador precisa estar disponível de (início − preparação) até (fim + pós-gravação);
 - não pode ter outra gravação que se sobreponha a essa janela;
 - o nível dele precisa ser ≥ ao nível exigido pela gravação (lives/transmissões pedem mais);
+- reserva mais longa que turno_max_horas vira turnos seguidos (sobrepostos turno_passagem_min para a
+  passagem); cada turno tem seu operador e ninguém pega dois turnos seguidos (eles se sobrepõem);
 - entre os aptos, ganha quem segue no mesmo estúdio logo antes/depois (menos troca de operador),
   depois quem tem menos horas no dia, quem tem o nível mais próximo do exigido (guarda os
   seniores para o que é difícil) e quem tem menos horas na semana.
 """
+import math
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
@@ -69,6 +72,52 @@ def janelas_do_dia(s, usuario_id: int, dia: date) -> list[tuple[datetime, dateti
     return unidas
 
 
+@dataclass(frozen=True)
+class Turno:
+    indice: int
+    total: int
+    inicio: datetime
+    fim: datetime
+
+
+def turnos(ag: Agendamento, max_min: int | None = None, passagem_min: int | None = None) -> list[Turno]:
+    """Divide a reserva em turnos de tamanho parecido (múltiplos de 5 min); o último termina no fim da reserva."""
+    if max_min is None:
+        try:
+            max_min = int(float(ajustes.ler("turno_max_horas").replace(",", ".")) * 60)
+        except ValueError:
+            max_min = 240
+    if passagem_min is None:
+        passagem_min = ajustes.ler_int("turno_passagem_min")
+    dur = int((ag.fim - ag.inicio).total_seconds() // 60)
+    if max_min <= 0 or dur <= max_min:
+        return [Turno(1, 1, ag.inicio, ag.fim)]
+    n = math.ceil(dur / max_min)
+    base = timedelta(minutes=(dur // n) // 5 * 5)
+    out = []
+    for i in range(n):
+        ini = ag.inicio + base * i
+        out.append(Turno(i + 1, n, ini, ag.fim if i == n - 1 else ini + base + timedelta(minutes=passagem_min)))
+    return out
+
+
+def turno_de(ag: Agendamento, indice: int) -> Turno | None:
+    ts = turnos(ag)
+    return ts[indice - 1] if 1 <= indice <= len(ts) else None
+
+
+def podar_turnos(s, ag: Agendamento, usuario_id: int | None = None) -> int:
+    """Remove atribuições de turnos que deixaram de existir (reserva encurtou ou o limite mudou)."""
+    total = len(turnos(ag))
+    sobra = [at for at in ag.atribuicoes if (at.turno or 1) > total]
+    for at in sobra:
+        ag.atribuicoes.remove(at)
+        s.add(Historico(usuario_id=usuario_id, texto=(
+            f"{at.operador.nome} saiu do turno {at.turno} de {ag.sala_nome} {ag.inicio:%d/%m %H:%M}: "
+            f"a reserva agora tem {total} turno(s)")))
+    return len(sobra)
+
+
 @dataclass
 class Situacao:
     """Fotografia de um dia para decidir/explicar a escala."""
@@ -77,37 +126,44 @@ class Situacao:
     folga_depois: timedelta
     operadores: list[Usuario]
     janelas: dict[int, list] = field(default_factory=dict)
-    ocupacao: dict[int, list] = field(default_factory=dict)  # operador → [(ini, fim, agendamento_id, sala)]
+    ocupacao: dict[int, list] = field(default_factory=dict)  # operador → [(ini, fim, agendamento_id, sala, turno)]
     minutos_semana: dict[int, int] = field(default_factory=dict)
 
-    def janela_trabalho(self, ag: Agendamento):
-        return ag.inicio - self.folga_antes, ag.fim + self.folga_depois
+    def janela_trabalho(self, ag: Agendamento, t: Turno | None = None):
+        """Preparação só antes do 1º turno e pós-gravação só depois do último; no meio, a passagem."""
+        t = t or Turno(1, 1, ag.inicio, ag.fim)
+        return (t.inicio - (self.folga_antes if t.indice == 1 else timedelta()),
+                t.fim + (self.folga_depois if t.indice == t.total else timedelta()))
 
-    def motivo_inapto(self, op: Usuario, ag: Agendamento) -> str | None:
-        ini, fim = self.janela_trabalho(ag)
+    def motivo_inapto(self, op: Usuario, ag: Agendamento, t: Turno | None = None) -> str | None:
+        t = t or turnos(ag)[0]
+        ini, fim = self.janela_trabalho(ag, t)
         if op.nivel < ag.nivel_exigido:
             return f"nível {op.nivel} < {ag.nivel_exigido}"
         if not any(a <= ini and fim <= b for a, b in self.janelas.get(op.id, [])):
             return "fora da disponibilidade"
-        for o_ini, o_fim, ag_id, _ in self.ocupacao.get(op.id, []):
-            if ag_id != ag.id and o_ini < fim and ini < o_fim:
-                return "já escalado no horário"
+        for o_ini, o_fim, ag_id, _, o_turno in self.ocupacao.get(op.id, []):
+            if (ag_id, o_turno) != (ag.id, t.indice) and o_ini < fim and ini < o_fim:
+                return "turno seguido na mesma gravação" if ag_id == ag.id else "já escalado no horário"
         return None
 
     def minutos_dia(self, op_id: int) -> int:
-        return sum(int((f - i).total_seconds() // 60) for i, f, _, _ in self.ocupacao.get(op_id, []))
+        return sum(int((f - i).total_seconds() // 60) for i, f, _, _, _ in self.ocupacao.get(op_id, []))
 
-    def emendado(self, op_id: int, ag: Agendamento) -> bool:
-        for o_ini, o_fim, ag_id, sala in self.ocupacao.get(op_id, []):
-            ini, fim = self.janela_trabalho(ag)
+    def emendado(self, op_id: int, ag: Agendamento, t: Turno | None = None) -> bool:
+        ini, fim = self.janela_trabalho(ag, t)
+        for o_ini, o_fim, ag_id, sala, _ in self.ocupacao.get(op_id, []):
+            if ag_id == ag.id:
+                continue  # outro turno da mesma gravação não conta como "emendar"
             if sala == ag.sala_nome and (abs((o_fim - ini).total_seconds()) <= 3600 * 1.5
                                           or abs((fim - o_ini).total_seconds()) <= 3600 * 1.5):
                 return True
         return False
 
-    def ocupar(self, op_id: int, ag: Agendamento):
-        ini, fim = self.janela_trabalho(ag)
-        self.ocupacao.setdefault(op_id, []).append((ini, fim, ag.id, ag.sala_nome))
+    def ocupar(self, op_id: int, ag: Agendamento, t: Turno | None = None):
+        t = t or turnos(ag)[0]
+        ini, fim = self.janela_trabalho(ag, t)
+        self.ocupacao.setdefault(op_id, []).append((ini, fim, ag.id, ag.sala_nome, t.indice))
 
 
 def montar_situacao(s, dia: date) -> Situacao:
@@ -120,12 +176,16 @@ def montar_situacao(s, dia: date) -> Situacao:
     ini_dia = datetime.combine(dia, datetime.min.time())
     for ag in agendamentos_do_periodo(s, ini_dia, ini_dia + timedelta(days=1)):
         for at in ag.atribuicoes:
-            sit.ocupar(at.operador_id, ag)
+            t = turno_de(ag, at.turno or 1)
+            if t:
+                sit.ocupar(at.operador_id, ag, t)
     seg = ini_dia - timedelta(days=dia.weekday())
     for ag in agendamentos_do_periodo(s, seg, seg + timedelta(days=7)):
         for at in ag.atribuicoes:
-            sit.minutos_semana[at.operador_id] = sit.minutos_semana.get(at.operador_id, 0) + \
-                int((ag.fim - ag.inicio).total_seconds() // 60)
+            t = turno_de(ag, at.turno or 1)
+            if t:
+                sit.minutos_semana[at.operador_id] = sit.minutos_semana.get(at.operador_id, 0) + \
+                    int((t.fim - t.inicio).total_seconds() // 60)
     return sit
 
 
@@ -143,12 +203,13 @@ def necessarios(ag: Agendamento) -> int:
     return ag.operadores_necessarios
 
 
-def candidatos(sit: Situacao, ag: Agendamento) -> list[dict]:
-    """Todos os operadores com a indicação de aptidão e a ordem de preferência."""
+def candidatos(sit: Situacao, ag: Agendamento, t: Turno | None = None) -> list[dict]:
+    """Todos os operadores com a indicação de aptidão e a ordem de preferência (para um turno)."""
+    t = t or turnos(ag)[0]
     out = []
     for op in sit.operadores:
-        motivo = sit.motivo_inapto(op, ag)
-        chave = (not sit.emendado(op.id, ag), sit.minutos_dia(op.id), abs(op.nivel - ag.nivel_exigido),
+        motivo = sit.motivo_inapto(op, ag, t)
+        chave = (not sit.emendado(op.id, ag, t), sit.minutos_dia(op.id), abs(op.nivel - ag.nivel_exigido),
                  sit.minutos_semana.get(op.id, 0), op.nome)
         out.append({"op": op, "apto": motivo is None, "motivo": motivo or "", "chave": chave})
     out.sort(key=lambda c: (not c["apto"], c["chave"]))
@@ -163,6 +224,8 @@ def distribuir_dia(dia: date, usuario_id: int | None = None, refazer_sugestoes=F
     with sessao() as s:
         ini_dia = datetime.combine(dia, datetime.min.time())
         ags = agendamentos_do_periodo(s, ini_dia, ini_dia + timedelta(days=1))
+        for ag in ags:
+            podar_turnos(s, ag, usuario_id)
         if refazer_sugestoes:
             for ag in ags:
                 for at in list(ag.atribuicoes):
@@ -170,26 +233,30 @@ def distribuir_dia(dia: date, usuario_id: int | None = None, refazer_sugestoes=F
                         ag.atribuicoes.remove(at)
             s.flush()
         sit = montar_situacao(s, dia)
-        # mais difíceis primeiro (menos gente apta), depois pela hora
-        pendentes = [ag for ag in ags if len(ag.atribuicoes) < necessarios(ag)]
-        pendentes.sort(key=lambda ag: (-ag.nivel_exigido, ag.inicio))
-        for ag in pendentes:
-            faltam = necessarios(ag) - len(ag.atribuicoes)
-            ja = {at.operador_id for at in ag.atribuicoes}
-            for c in candidatos(sit, ag):
+        # cada turno é uma vaga; mais difíceis primeiro (nível), depois pela hora
+        pendentes = []
+        for ag in ags:
+            for t in turnos(ag):
+                no_turno = [at for at in ag.atribuicoes if (at.turno or 1) == t.indice]
+                if len(no_turno) < necessarios(ag):
+                    pendentes.append((ag, t, necessarios(ag) - len(no_turno), {at.operador_id for at in no_turno}))
+        pendentes.sort(key=lambda p: (-p[0].nivel_exigido, p[1].inicio))
+        for ag, t, faltam, ja in pendentes:
+            for c in candidatos(sit, ag, t):
                 if faltam == 0:
                     break
                 if not c["apto"] or c["op"].id in ja:
                     continue
-                ag.atribuicoes.append(Atribuicao(operador_id=c["op"].id, estado=estado, origem="automatica"))
-                sit.ocupar(c["op"].id, ag)
+                ag.atribuicoes.append(Atribuicao(operador_id=c["op"].id, estado=estado, origem="automatica",
+                                                 turno=t.indice))
+                sit.ocupar(c["op"].id, ag, t)
                 sit.minutos_semana[c["op"].id] = sit.minutos_semana.get(c["op"].id, 0) + \
-                    int((ag.fim - ag.inicio).total_seconds() // 60)
-                atribuidos.append({"agendamento_id": ag.id, "operador": c["op"].nome})
+                    int((t.fim - t.inicio).total_seconds() // 60)
+                atribuidos.append({"agendamento_id": ag.id, "operador": c["op"].nome, "turno": t.indice})
                 faltam -= 1
             if faltam:
-                sem_operador.append({"agendamento_id": ag.id, "sala": ag.sala_nome,
-                                     "inicio": ag.inicio.isoformat(), "cliente": ag.cliente_nome})
+                sem_operador.append({"agendamento_id": ag.id, "sala": ag.sala_nome, "turno": t.indice,
+                                     "inicio": t.inicio.isoformat(), "cliente": ag.cliente_nome})
         if atribuidos or sem_operador:
             s.add(Historico(usuario_id=usuario_id, texto=(
                 f"Distribuição automática {dia:%d/%m}: {len(atribuidos)} atribuída(s) ({estado}), "
@@ -205,7 +272,8 @@ def conflitos(s, ag: Agendamento, sit: Situacao) -> list[str]:
         if op is None:
             avisos.append(f"{at.operador.nome} não está ativo na escala")
             continue
-        m = sit.motivo_inapto(op, ag)
+        t = turno_de(ag, at.turno or 1)
+        m = sit.motivo_inapto(op, ag, t) if t else "turno não existe mais"
         if m:
-            avisos.append(f"{op.nome}: {m}")
+            avisos.append(f"{op.nome}{f' (turno {t.indice})' if t and t.total > 1 else ''}: {m}")
     return avisos

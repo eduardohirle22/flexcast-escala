@@ -18,6 +18,8 @@ DIA = date(2027, 3, 1)  # segunda-feira
 @pytest.fixture(scope="module", autouse=True)
 def _tabelas():
     criar_tabelas()
+    from app import ajustes
+    ajustes.gravar({"turno_max_horas": "4", "turno_passagem_min": "15"})
     with sessao() as s:  # equipe própria deste arquivo (seg–sex 07:30–22:30, nível 3)
         for nome in ("Turno Um", "Turno Dois", "Turno Tres"):
             if not s.query(Usuario).filter_by(nome=nome).first():
@@ -81,3 +83,129 @@ def test_chefe_forca_operador(chefe):
     assert r.status_code == 200 and r.json()["forcar_operador"] is True and r.json()["sem_operador_motivo"] == "espaco"
     escala.distribuir_dia(DIA)
     assert n_atribuicoes(90001) == 1
+
+
+# ------------------------------------------------------------------ Task 2: turnos
+TER = date(2027, 3, 2)   # terça
+SAB = date(2027, 3, 6)   # sábado: só a equipe deste arquivo trabalha
+
+
+def _ag_solto(ini, fim, dia=TER):
+    from datetime import datetime
+    return Agendamento(inicio=datetime.fromisoformat(f"{dia}T{ini}"), fim=datetime.fromisoformat(f"{dia}T{fim}"))
+
+
+def test_divide_em_turnos():
+    t = escala.turnos(_ag_solto("08:00", "18:00"), 240, 15)
+    assert [(x.indice, x.total, f"{x.inicio:%H:%M}", f"{x.fim:%H:%M}") for x in t] == [
+        (1, 3, "08:00", "11:35"), (2, 3, "11:20", "14:55"), (3, 3, "14:40", "18:00")]
+    assert len(escala.turnos(_ag_solto("10:00", "14:00"), 240, 15)) == 1      # exatamente no limite
+    dois = escala.turnos(_ag_solto("10:00", "14:01"), 240, 15)
+    assert len(dois) == 2 and dois[-1].fim.strftime("%H:%M") == "14:01"
+
+
+def _turnos_de(conexa_id):
+    with sessao() as s:
+        a = s.query(Agendamento).filter_by(conexa_id=conexa_id).one()
+        return {at.turno: at.operador_id for at in a.atribuicoes}
+
+
+def test_cada_turno_tem_operador_e_ninguem_emenda_dois():
+    gravar(reserva(90010, 2138, "08:00", "18:00", "TIPO: Gravação", dia=TER))
+    escala.distribuir_dia(TER)
+    por_turno = _turnos_de(90010)
+    assert sorted(por_turno) == [1, 2, 3]
+    assert por_turno[1] != por_turno[2] and por_turno[2] != por_turno[3]
+
+
+def test_dois_operadores_cobrem_tres_turnos():
+    from app.db import DisponibilidadeSemanal, Excecao
+    with sessao() as s:
+        for u in s.query(Usuario).all():
+            if u.nome in ("Turno Um", "Turno Dois"):
+                s.add(DisponibilidadeSemanal(usuario_id=u.id, dia_semana=5, inicio="07:00", fim="23:00"))
+            else:  # o resto da equipe (de outros testes) folga neste sábado
+                s.add(Excecao(usuario_id=u.id, data=SAB.isoformat(), disponivel=False, motivo="teste"))
+    gravar(reserva(90011, 2139, "08:00", "18:00", "TIPO: Gravação", dia=SAB))
+    with sessao() as s:
+        sit = escala.montar_situacao(s, SAB)
+        a = s.query(Agendamento).filter_by(conexa_id=90011).one()
+        aptos = {op.nome for op in sit.operadores if sit.motivo_inapto(op, a, escala.turnos(a)[0]) is None}
+    assert aptos == {"Turno Um", "Turno Dois"}  # garante o cenário
+    escala.distribuir_dia(SAB)
+    por_turno = _turnos_de(90011)
+    assert sorted(por_turno) == [1, 2, 3] and por_turno[1] == por_turno[3] != por_turno[2]
+
+
+def test_turno_some_quando_reserva_encurta():
+    assert sorted(_turnos_de(90010)) == [1, 2, 3]
+    gravar(reserva(90010, 2138, "08:00", "11:00", "TIPO: Gravação", dia=TER))
+    assert sorted(_turnos_de(90010)) == [1]
+    from app.db import Historico
+    with sessao() as s:
+        assert any("turno" in h.texto for h in s.query(Historico).all())
+
+
+def test_minha_escala_mostra_passagem(chefe):
+    ana, bruno, caio = entrar("ana"), entrar("bruno"), entrar("caio")
+    i = ids()
+    gravar(reserva(90012, 2140, "08:00", "18:00", "TIPO: Gravação", dia=TER))
+    a = ag(90012)
+    for turno, nome in ((1, "Ana"), (2, "Bruno"), (3, "Caio")):
+        r = chefe.put(f"/api/agendamentos/{a.id}/operadores",
+                      json={"operador_ids": [i[nome]], "estado": "confirmada", "turno": turno})
+        assert r.status_code == 200, r.text
+    assert _turnos_de(90012) == {1: i["Ana"], 2: i["Bruno"], 3: i["Caio"]}
+    item = next(x for x in bruno.get("/api/minha-escala?dias=1000").json()["agendamentos"] if x["id"] == a.id)
+    t = item["meu_turno"]
+    assert (t["indice"], t["total"], t["recebe_de"], t["passa_para"]) == (2, 3, "Ana", "Caio")
+    assert t["inicio"].endswith("11:20:00") and t["fim"].endswith("14:55:00")
+    turnos = next(x for x in chefe.get(f"/api/agenda?data={TER}").json()["agendamentos"] if x["id"] == a.id)["turnos"]
+    assert [len(x["atribuicoes"]) for x in turnos] == [1, 1, 1]
+
+
+def test_banco_antigo_aceita_mesma_pessoa_em_dois_turnos(tmp_path):
+    import os
+    import sqlite3
+    import subprocess
+    db = tmp_path / "antigo.db"
+    con = sqlite3.connect(db)
+    con.executescript("""
+      CREATE TABLE usuarios (id INTEGER PRIMARY KEY, sub VARCHAR(80), nome VARCHAR(120), email VARCHAR(200),
+        papel VARCHAR(20), opera BOOLEAN, nivel INTEGER, telefone VARCHAR(40), ativo BOOLEAN, criado_em DATETIME);
+      CREATE TABLE agendamentos (id INTEGER PRIMARY KEY, origem VARCHAR(20), conexa_id INTEGER UNIQUE,
+        inicio DATETIME, fim DATETIME);
+      CREATE TABLE atribuicoes (id INTEGER PRIMARY KEY, agendamento_id INTEGER REFERENCES agendamentos(id),
+        operador_id INTEGER REFERENCES usuarios(id), estado VARCHAR(20), origem VARCHAR(20), ciente_em DATETIME,
+        criado_em DATETIME, UNIQUE (agendamento_id, operador_id));
+      INSERT INTO usuarios (id, sub, nome) VALUES (1, 'x', 'Ana');
+      INSERT INTO agendamentos (id, origem, inicio, fim) VALUES (1, 'manual', '2027-03-02 08:00', '2027-03-02 18:00');
+      INSERT INTO atribuicoes (agendamento_id, operador_id, estado, origem, criado_em)
+        VALUES (1, 1, 'confirmada', 'manual', '2026-12-01 10:00');""")
+    con.commit()
+    con.close()
+    env = {**os.environ, "DATABASE_URL": f"sqlite:///{db.as_posix()}", "ESCALA_DATA_DIR": str(tmp_path)}
+    r = subprocess.run([sys.executable, "-c", "from app.db import criar_tabelas; criar_tabelas(); criar_tabelas()"],
+                       env=env, capture_output=True, text=True, cwd=Path(__file__).resolve().parent.parent)
+    assert r.returncode == 0, r.stderr
+    con = sqlite3.connect(db)
+    assert con.execute("SELECT turno, estado FROM atribuicoes").fetchall() == [(1, "confirmada")]  # dado preservado
+    con.execute("INSERT INTO atribuicoes (agendamento_id, operador_id, estado, turno, origem, criado_em) "
+                "VALUES (1, 1, 'sugerida', 3, 'automatica', '2026-12-01 10:00')")
+    con.commit()
+    try:
+        con.execute("INSERT INTO atribuicoes (agendamento_id, operador_id, estado, turno, origem, criado_em) "
+                    "VALUES (1, 1, 'x', 3, 'automatica', '2026-12-01 10:00')")
+        raise AssertionError("o mesmo operador no mesmo turno deveria ser recusado")
+    except sqlite3.IntegrityError:
+        pass
+
+
+def test_config_dos_turnos_valida(chefe):
+    assert chefe.put("/api/config", json={"turno_max_horas": "-1"}).status_code == 400
+    assert chefe.put("/api/config", json={"turno_max_horas": "quatro"}).status_code == 400
+    assert chefe.put("/api/config", json={"turno_passagem_min": "-5"}).status_code == 400
+    r = chefe.put("/api/config", json={"turno_max_horas": "4,5", "turno_passagem_min": "10"})
+    assert r.status_code == 200 and r.json()["turno_max_horas"] == "4.5"
+    assert len(escala.turnos(_ag_solto("08:00", "18:00"))) == 3  # 600 / 270 → 3 turnos
+    chefe.put("/api/config", json={"turno_max_horas": "4", "turno_passagem_min": "15"})

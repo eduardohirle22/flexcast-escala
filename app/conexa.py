@@ -197,6 +197,9 @@ def _gravar(reservas: list[dict], nomes: dict[int, str], de: datetime, ate: date
                 campos.pop("cliente_nome")
             for k, v in campos.items():
                 setattr(a, k, v)
+            if mudou_horario:
+                from .escala import podar_turnos
+                podar_turnos(s, a)
             if not a.nivel_manual:
                 a.nivel_exigido = nivel_para_tipo(a.tipo, a.sala_nome)
         if marcar_sumidas:

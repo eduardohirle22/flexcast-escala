@@ -93,16 +93,35 @@ def _agendamento(ag: Agendamento, sit: escala.Situacao | None = None, s=None) ->
         "nivel_exigido": ag.nivel_exigido, "operadores_necessarios": ag.operadores_necessarios,
         "nota_chefe": ag.nota_chefe, "sem_operador_motivo": ag.sem_operador_motivo or "",
         "forcar_operador": bool(ag.forcar_operador), "necessarios": escala.necessarios(ag),
-        "atribuicoes": [{"id": at.id, "operador_id": at.operador_id, "operador": at.operador.nome,
-                         "telefone": at.operador.telefone, "estado": at.estado, "origem": at.origem,
-                         "ciente": at.ciente_em.isoformat() if at.ciente_em else None}
-                        for at in ag.atribuicoes],
+        "atribuicoes": [_atribuicao(at) for at in ag.atribuicoes],
     }
+    ts = escala.turnos(ag)
+    d["turnos"] = [{"indice": t.indice, "total": t.total, "inicio": t.inicio.isoformat(), "fim": t.fim.isoformat(),
+                    "atribuicoes": [_atribuicao(at) for at in ag.atribuicoes if (at.turno or 1) == t.indice]}
+                   for t in ts]
     if sit is not None:
-        d["candidatos"] = [{"id": c["op"].id, "nome": c["op"].nome, "nivel": c["op"].nivel,
-                            "apto": c["apto"], "motivo": c["motivo"]} for c in escala.candidatos(sit, ag)]
+        for t, dt in zip(ts, d["turnos"]):
+            dt["candidatos"] = [{"id": c["op"].id, "nome": c["op"].nome, "nivel": c["op"].nivel,
+                                 "apto": c["apto"], "motivo": c["motivo"]} for c in escala.candidatos(sit, ag, t)]
+        d["candidatos"] = d["turnos"][0]["candidatos"]
         d["avisos"] = escala.conflitos(s, ag, sit)
     return d
+
+
+def _atribuicao(at: Atribuicao) -> dict:
+    return {"id": at.id, "operador_id": at.operador_id, "operador": at.operador.nome, "turno": at.turno or 1,
+            "telefone": at.operador.telefone, "estado": at.estado, "origem": at.origem,
+            "ciente": at.ciente_em.isoformat() if at.ciente_em else None}
+
+
+def _meus_turnos(ag: Agendamento, operador_id: int) -> list[dict]:
+    ts = escala.turnos(ag)
+    nomes = {t.indice: ", ".join(at.operador.nome for at in ag.atribuicoes if (at.turno or 1) == t.indice) or None
+             for t in ts}
+    return [{"indice": t.indice, "total": t.total, "inicio": t.inicio.isoformat(), "fim": t.fim.isoformat(),
+             "recebe_de": nomes.get(t.indice - 1), "passa_para": nomes.get(t.indice + 1)}
+            for t in ts for at in ag.atribuicoes
+            if at.operador_id == operador_id and (at.turno or 1) == t.indice and at.estado == "confirmada"]
 
 
 def _dia(valor: str | None) -> date:
@@ -239,7 +258,13 @@ async def minha_escala(dias: int = 14, u: Usuario = Depends(usuario_atual)):
              .where(Atribuicao.operador_id == u.id, Atribuicao.estado == "confirmada",
                     Agendamento.inicio >= ini, Agendamento.inicio < ini + timedelta(days=dias))
              .order_by(Agendamento.inicio))
-        return {"agendamentos": [_agendamento(ag) for ag in s.scalars(q).unique()]}
+        itens = []
+        for ag in s.scalars(q).unique():
+            d = _agendamento(ag)
+            d["meus_turnos"] = _meus_turnos(ag, u.id)
+            d["meu_turno"] = d["meus_turnos"][0] if d["meus_turnos"] else None
+            itens.append(d)
+        return {"agendamentos": itens}
 
 
 class Ciente(BaseModel):
@@ -338,6 +363,7 @@ async def apagar_agendamento(ag_id: int, u: Usuario = Depends(so_chefe)):
 class DefinirOperadores(BaseModel):
     operador_ids: list[int]
     estado: str = Field("confirmada", pattern="^(sugerida|confirmada)$")
+    turno: int = Field(1, ge=1, le=24)
 
 
 @app.put("/api/agendamentos/{ag_id}/operadores")
@@ -346,7 +372,9 @@ async def definir_operadores(ag_id: int, dados: DefinirOperadores, u: Usuario = 
         ag = s.get(Agendamento, ag_id)
         if not ag:
             raise HTTPException(404, "Agendamento não encontrado.")
-        atuais = {at.operador_id: at for at in ag.atribuicoes}
+        if dados.turno > len(escala.turnos(ag)):
+            raise HTTPException(400, "Esse turno não existe nesta gravação.")
+        atuais = {at.operador_id: at for at in ag.atribuicoes if (at.turno or 1) == dados.turno}
         for op_id, at in atuais.items():
             if op_id not in dados.operador_ids:
                 ag.atribuicoes.remove(at)
@@ -357,7 +385,8 @@ async def definir_operadores(ag_id: int, dados: DefinirOperadores, u: Usuario = 
                 if atuais[op_id].estado != dados.estado:
                     atuais[op_id].estado = dados.estado
             else:
-                ag.atribuicoes.append(Atribuicao(operador_id=op_id, estado=dados.estado, origem="manual"))
+                ag.atribuicoes.append(Atribuicao(operador_id=op_id, estado=dados.estado, origem="manual",
+                                                 turno=dados.turno))
         s.flush()
         nomes = ", ".join(at.operador.nome for at in ag.atribuicoes) or "ninguém"
         s.add(Historico(usuario_id=u.id, texto=f"{u.nome} escalou {nomes} em {ag.sala_nome} "
@@ -591,7 +620,15 @@ async def ver_config(u: Usuario = Depends(so_chefe)):
 async def gravar_config(dados: dict, u: Usuario = Depends(so_chefe)):
     if "modo_distribuicao" in dados and dados["modo_distribuicao"] not in ("sugestao", "automatico"):
         raise HTTPException(400, "Modo inválido.")
-    for k in ("sync_intervalo_min", "sync_dias", "folga_antes_min", "folga_depois_min"):
+    if "turno_max_horas" in dados:
+        try:
+            horas = float(str(dados["turno_max_horas"]).replace(",", "."))
+            if horas < 0:
+                raise ValueError
+        except ValueError:
+            raise HTTPException(400, "Horas por turno precisa ser um número ≥ 0 (0 desliga o revezamento).")
+        dados["turno_max_horas"] = f"{horas:g}"
+    for k in ("sync_intervalo_min", "sync_dias", "folga_antes_min", "folga_depois_min", "turno_passagem_min"):
         if k in dados:
             try:
                 if int(dados[k]) < 0:

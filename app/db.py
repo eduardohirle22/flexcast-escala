@@ -102,11 +102,13 @@ class Agendamento(Base):
 
 class Atribuicao(Base):
     __tablename__ = "atribuicoes"
-    __table_args__ = (UniqueConstraint("agendamento_id", "operador_id"),)
+    # a mesma pessoa pode ter dois turnos não seguidos da mesma gravação (ex.: 1 e 3)
+    __table_args__ = (UniqueConstraint("agendamento_id", "operador_id", "turno", name="uq_atribuicao_turno"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     agendamento_id: Mapped[int] = mapped_column(ForeignKey("agendamentos.id", ondelete="CASCADE"), index=True)
     operador_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id", ondelete="CASCADE"), index=True)
     estado: Mapped[str] = mapped_column(String(20), default="sugerida")  # sugerida | confirmada
+    turno: Mapped[int] = mapped_column(Integer, default=1)  # 1..n quando a reserva é dividida em turnos
     origem: Mapped[str] = mapped_column(String(20), default="manual")  # automatica | manual
     ciente_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     criado_em: Mapped[datetime] = mapped_column(DateTime, default=agora)
@@ -156,7 +158,10 @@ def _migrar():
     from sqlalchemy import inspect, text
     colunas = {c["name"] for c in inspect(engine).get_columns("usuarios")}
     col_ag = {c["name"] for c in inspect(engine).get_columns("agendamentos")}
+    col_at = {c["name"] for c in inspect(engine).get_columns("atribuicoes")}
     with engine.begin() as con:
+        if "turno" not in col_at:
+            con.execute(text("ALTER TABLE atribuicoes ADD COLUMN turno INTEGER DEFAULT 1"))
         if "sem_operador_motivo" not in col_ag:
             con.execute(text("ALTER TABLE agendamentos ADD COLUMN sem_operador_motivo VARCHAR(20) DEFAULT ''"))
         if "forcar_operador" not in col_ag:
@@ -166,6 +171,33 @@ def _migrar():
         if "senha_hash" not in colunas:
             con.execute(text("ALTER TABLE usuarios ADD COLUMN senha_hash VARCHAR(200)"))
         con.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_usuarios_login ON usuarios (login)"))
+    _migrar_unicidade_por_turno()
+
+
+def _migrar_unicidade_por_turno():
+    """Bancos antigos: a unicidade (agendamento, operador) vira (agendamento, operador, turno)."""
+    from sqlalchemy import inspect, text
+    ins = inspect(engine)
+    antiga = [u for u in ins.get_unique_constraints("atribuicoes")
+              if set(u["column_names"]) == {"agendamento_id", "operador_id"}]
+    if not antiga:
+        return
+    with engine.begin() as con:
+        if engine.dialect.name != "sqlite":
+            for u in antiga:
+                con.execute(text(f'ALTER TABLE atribuicoes DROP CONSTRAINT "{u["name"]}"'))
+            con.execute(text("ALTER TABLE atribuicoes ADD CONSTRAINT uq_atribuicao_turno "
+                             "UNIQUE (agendamento_id, operador_id, turno)"))
+            return
+        # SQLite não altera restrições: recria a tabela e copia os dados
+        colunas = [c["name"] for c in ins.get_columns("atribuicoes")]
+        for idx in ins.get_indexes("atribuicoes"):
+            con.execute(text(f'DROP INDEX IF EXISTS "{idx["name"]}"'))
+        con.execute(text("ALTER TABLE atribuicoes RENAME TO atribuicoes_antiga"))
+        Atribuicao.__table__.create(con)
+        comuns = ", ".join(c for c in colunas if c in Atribuicao.__table__.c)
+        con.execute(text(f"INSERT INTO atribuicoes ({comuns}) SELECT {comuns} FROM atribuicoes_antiga"))
+        con.execute(text("DROP TABLE atribuicoes_antiga"))
 
 
 @contextmanager

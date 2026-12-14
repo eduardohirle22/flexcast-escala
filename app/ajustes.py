@@ -22,6 +22,9 @@ PADROES: dict[str, str] = {
     # palavras na descrição da reserva que dispensam operador (vírgula separa; sem diferença de acento/caixa)
     "palavras_so_espaco": "somente o espaço,só o espaço,sem operador",
     "palavras_bloqueio": "ausência da equipe",
+    # revezamento: reserva mais longa que isso vira turnos; os turnos se sobrepõem para a passagem
+    "turno_max_horas": "4",
+    "turno_passagem_min": "15",
 }
 
 
