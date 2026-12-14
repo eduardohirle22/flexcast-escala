@@ -28,9 +28,12 @@ Backup: incluir `escala` no `pg_dump` diário.
 - **HAProxy**: backend `escala-hml` → `10.20.1.34:8090`; backend `escala` → `10.20.1.34:8091`; ACL por Host header.
 - Diagnóstico: `nslookup escala.broffices.com.br` deve responder `10.20.1.30`.
 
-## 3. Keycloak e fonte do Conexa
+## 3. Login e fonte do Conexa
 
-- Keycloak: ver [keycloak.md](keycloak.md).
+- **Login local (em uso, ADR-007):** `AUTH_MODO=local`. Preencher `ADMIN_LOGIN` e `ADMIN_SENHA` no `.env` para criar o
+  primeiro chefe na primeira subida; ele entra, troca a senha em "Minha senha" e cadastra a equipe em Equipe. Depois,
+  apagar `ADMIN_SENHA` do `.env`.
+- Keycloak (opcional, `AUTH_MODO=keycloak`): ver [keycloak.md](keycloak.md).
 - **Conexa direto (em uso agora, ADR-006):** no Conexa, Configurações → Integrações → API → gerar token; colocar em
   `CONEXA_TOKEN` com `CONEXA_FONTE=api` e `CONEXA_BASE_URL` no `.env`. Quem gera o token é o administrador do Conexa.
 - gwapi (padrão da casa, para depois): enviar [solicitacao-gwapi.md](solicitacao-gwapi.md); receber slug/versão/maxRows e a chave HMAC por canal seguro.
@@ -53,10 +56,10 @@ Se der 502 depois de `--force-recreate` no Ubuntu 26.04: `sudo systemctl restart
 ## 5. Validação (HML)
 
 1. `curl -s http://127.0.0.1:8090/health` → `{"status":"ok"}`
-2. `https://escala-hml.broffices.com.br` pela VPN → "Entrar com BR Conecta" → login → agenda.
-3. Usuário sem a role → mensagem "não tem acesso".
-4. Configurações → gwapi configurado, última leitura com request-id; conferir em `/invocations` do gwapi.
-5. Sair → sessão encerrada também no Keycloak.
+2. `https://escala-hml.broffices.com.br` pela VPN → login e senha do primeiro chefe → agenda.
+3. Senha errada → "Login ou senha inválidos"; cadastrar um operador em Equipe e entrar com ele em outro navegador.
+4. Configurações → fonte do Conexa configurada e última leitura sem erro.
+5. Sair → volta para a tela de login.
 
 ## 6. Produção
 

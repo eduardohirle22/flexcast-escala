@@ -1,4 +1,6 @@
-"""FlexCast Escala — agenda dos estúdios (Conexa via gwapi) e escala dos operadores. Login pelo Keycloak."""
+"""FlexCast Escala — agenda dos estúdios (Conexa) e escala dos operadores.
+
+Login: local (login e senha por pessoa, definidos pelo chefe) ou Keycloak — AUTH_MODO."""
 import asyncio
 import logging
 from contextlib import asynccontextmanager
@@ -12,7 +14,7 @@ from sqlalchemy import select
 
 from . import ajustes, auth, conexa, escala
 from .auth import COOKIE, COOKIE_OIDC, ErroLogin, so_chefe, usuario_atual
-from .config import COOKIE_SECURE, ROOT, SESSAO_MAX_HORAS, SYNC_DESLIGADO
+from .config import AUTH_MODO, COOKIE_SECURE, ROOT, SESSAO_MAX_HORAS, SYNC_DESLIGADO
 from .db import (Agendamento, Atribuicao, DisponibilidadeSemanal, Excecao, Historico, Usuario, agora,
                  criar_tabelas, sessao)
 
@@ -43,7 +45,8 @@ def distribuir_proximos_dias(usuario_id=None):
 @asynccontextmanager
 async def ciclo_de_vida(_app):
     criar_tabelas()
-    if not auth.configurado():
+    auth.garantir_primeiro_chefe()
+    if AUTH_MODO == "keycloak" and not auth.configurado():
         log.warning("Keycloak não configurado (OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET): ninguém consegue entrar.")
     if not ajustes.fonte_configurada():
         log.warning("Leitura do Conexa não configurada (gwapi: GWAPI_*; direto: CONEXA_BASE_URL e CONEXA_TOKEN).")
@@ -77,7 +80,8 @@ async def cabecalhos(request: Request, call_next):
 # ------------------------------------------------------------------ serialização
 def _usuario(u: Usuario) -> dict:
     return {"id": u.id, "nome": u.nome, "email": u.email, "papel": u.papel, "opera": u.opera,
-            "nivel": u.nivel, "telefone": u.telefone, "ativo": u.ativo}
+            "nivel": u.nivel, "telefone": u.telefone, "ativo": u.ativo, "login": u.login or "",
+            "tem_senha": bool(u.senha_hash)}
 
 
 def _agendamento(ag: Agendamento, sit: escala.Situacao | None = None, s=None) -> dict:
@@ -107,7 +111,7 @@ def _dia(valor: str | None) -> date:
         raise HTTPException(400, "Data inválida (use AAAA-MM-DD).")
 
 
-# ------------------------------------------------------------------ login (Keycloak)
+# ------------------------------------------------------------------ login
 def _pagina_erro(msg: str, status=403) -> HTMLResponse:
     import html
     return HTMLResponse(f"""<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
@@ -116,8 +120,39 @@ def _pagina_erro(msg: str, status=403) -> HTMLResponse:
 <a class="btn" href="/auth/login">Tentar de novo</a></div>""", status_code=status)
 
 
+def _com_cookie(r, sid: str):
+    r.set_cookie(COOKIE, sid, max_age=SESSAO_MAX_HORAS * 3600, httponly=True, secure=COOKIE_SECURE,
+                 samesite="lax")
+    return r
+
+
+@app.get("/api/auth/modo")
+async def auth_modo():
+    return {"modo": AUTH_MODO}
+
+
+class Entrar(BaseModel):
+    login: str = Field(max_length=60)
+    senha: str = Field(max_length=128)
+
+
+@app.post("/auth/entrar")
+async def auth_entrar(dados: Entrar, request: Request):
+    if AUTH_MODO != "local":
+        raise HTTPException(404, "Login por senha desligado neste servidor.")
+    ip = request.client.host if request.client else "?"
+    try:
+        sid = await asyncio.to_thread(auth.login_local, dados.login, dados.senha, ip)
+    except ErroLogin as e:
+        status = 429 if str(e).startswith("Muitas") else 401
+        raise HTTPException(status, str(e))
+    return _com_cookie(JSONResponse({"ok": True}), sid)
+
+
 @app.get("/auth/login")
 async def auth_login():
+    if AUTH_MODO == "local":
+        return RedirectResponse("/", status_code=302)
     if not auth.configurado():
         return _pagina_erro("O login pelo Keycloak ainda não foi configurado neste servidor.", 503)
     url, tmp = await auth.url_login()
@@ -136,9 +171,7 @@ async def auth_callback(request: Request, code: str = "", state: str = "", error
     except ErroLogin as e:
         log.warning("login recusado: %s", e)
         return _pagina_erro(str(e).capitalize() + ".")
-    r = RedirectResponse("/", status_code=302)
-    r.set_cookie(COOKIE, sid, max_age=SESSAO_MAX_HORAS * 3600, httponly=True, secure=COOKIE_SECURE,
-                 samesite="lax")
+    r = _com_cookie(RedirectResponse("/", status_code=302), sid)
     r.delete_cookie(COOKIE_OIDC, path="/auth")
     return r
 
@@ -152,7 +185,30 @@ async def auth_logout(request: Request):
 
 @app.get("/api/me")
 async def me(u: Usuario = Depends(usuario_atual)):
-    return _usuario(u)
+    return {**_usuario(u), "auth_modo": AUTH_MODO}
+
+
+class TrocaSenha(BaseModel):
+    atual: str = Field(max_length=128)
+    nova: str = Field(max_length=128)
+
+
+@app.post("/api/me/senha")
+async def trocar_minha_senha(dados: TrocaSenha, request: Request, u: Usuario = Depends(usuario_atual)):
+    if AUTH_MODO != "local":
+        raise HTTPException(400, "A senha é gerenciada pelo BR Conecta.")
+    with sessao() as s:
+        eu = s.get(Usuario, u.id)
+        if not auth.confere_senha(dados.atual, eu.senha_hash):
+            raise HTTPException(400, "A senha atual não confere.")
+        try:
+            auth.validar_senha(dados.nova)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        eu.senha_hash = auth.hash_senha(dados.nova)
+        auth.encerrar_sessoes(s, eu.id, exceto=request.cookies.get(COOKIE))  # sai dos outros aparelhos
+        s.add(Historico(usuario_id=u.id, texto=f"{u.nome} trocou a própria senha"))
+    return {"ok": True}
 
 # ------------------------------------------------------------------ agenda
 @app.get("/api/agenda")
@@ -413,13 +469,87 @@ async def apagar_excecao(exc_id: int, u: Usuario = Depends(usuario_atual)):
 
 
 # ------------------------------------------------------------------ equipe
-# As pessoas e os papéis vêm do Keycloak (grupos /operadores e /operador-chefe): quem entra pela
-# primeira vez aparece aqui. O chefe só ajusta o que é da escala: nível, WhatsApp, se opera e se está ativo.
+# Login local: o chefe cadastra cada pessoa (login, senha inicial, papel) e pode redefinir senhas.
+# Keycloak: pessoas e papéis vêm dos grupos; o chefe só ajusta nível, WhatsApp, se opera e se está ativo.
 class EdicaoUsuario(BaseModel):
+    nome: str | None = Field(None, min_length=1, max_length=120)
+    papel: str | None = Field(None, pattern="^(chefe|operador)$")
     opera: bool | None = None
     nivel: int | None = Field(None, ge=1, le=3)
     telefone: str | None = Field(None, max_length=40)
     ativo: bool | None = None
+
+
+class NovoUsuario(BaseModel):
+    nome: str = Field(min_length=1, max_length=120)
+    login: str = Field(max_length=60)
+    senha: str = Field(max_length=128)
+    papel: str = Field("operador", pattern="^(chefe|operador)$")
+    nivel: int = Field(1, ge=1, le=3)
+    telefone: str = Field("", max_length=40)
+    email: str = Field("", max_length=200)
+    opera: bool | None = None
+
+
+class NovaSenha(BaseModel):
+    senha: str = Field(max_length=128)
+    login: str | None = Field(None, max_length=60)  # só para quem ainda não tem login
+
+
+def _so_local():
+    if AUTH_MODO != "local":
+        raise HTTPException(400, "Com o BR Conecta, as pessoas e as senhas são gerenciadas no Keycloak.")
+
+
+@app.post("/api/usuarios")
+async def criar_usuario(dados: NovoUsuario, u: Usuario = Depends(so_chefe)):
+    _so_local()
+    try:
+        login = auth.normalizar_login(dados.login)
+        auth.validar_senha(dados.senha)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    import secrets
+    with sessao() as s:
+        if s.query(Usuario).filter_by(login=login).first():
+            raise HTTPException(409, f"O login {login} já está em uso.")
+        novo = Usuario(sub=f"local:{secrets.token_hex(8)}", nome=dados.nome.strip(), login=login,
+                       senha_hash=await asyncio.to_thread(auth.hash_senha, dados.senha), papel=dados.papel,
+                       nivel=dados.nivel, telefone=dados.telefone.strip(), email=dados.email.strip().lower(),
+                       opera=dados.papel == "operador" if dados.opera is None else dados.opera)
+        s.add(novo)
+        s.flush()
+        escala.disponibilidade_padrao(s, novo.id)
+        s.add(Historico(usuario_id=u.id, texto=f"{u.nome} cadastrou {novo.nome} ({novo.papel}, login {login})"))
+        return _usuario(novo)
+
+
+@app.post("/api/usuarios/{uid}/senha")
+async def redefinir_senha(uid: int, dados: NovaSenha, u: Usuario = Depends(so_chefe)):
+    _so_local()
+    try:
+        auth.validar_senha(dados.senha)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    with sessao() as s:
+        alvo = s.get(Usuario, uid)
+        if not alvo:
+            raise HTTPException(404, "Usuário não encontrado.")
+        if not alvo.login:
+            if not dados.login:
+                raise HTTPException(400, "Essa pessoa ainda não tem login: informe um.")
+            try:
+                login = auth.normalizar_login(dados.login)
+            except ValueError as e:
+                raise HTTPException(400, str(e))
+            if s.query(Usuario).filter_by(login=login).first():
+                raise HTTPException(409, f"O login {login} já está em uso.")
+            alvo.login = login
+        alvo.senha_hash = await asyncio.to_thread(auth.hash_senha, dados.senha)
+        if alvo.id != u.id:
+            auth.encerrar_sessoes(s, alvo.id)  # a pessoa precisa entrar de novo com a senha nova
+        s.add(Historico(usuario_id=u.id, texto=f"{u.nome} redefiniu a senha de {alvo.nome}"))
+    return {"ok": True}
 
 
 @app.get("/api/usuarios")
@@ -436,6 +566,10 @@ async def editar_usuario(uid: int, dados: EdicaoUsuario, u: Usuario = Depends(so
             raise HTTPException(404, "Usuário não encontrado.")
         if uid == u.id and dados.ativo is False:
             raise HTTPException(400, "Você não pode desativar o próprio acesso.")
+        if (dados.papel is not None or dados.nome is not None) and AUTH_MODO != "local":
+            raise HTTPException(400, "Com o BR Conecta, nome e papel vêm do Keycloak.")
+        if uid == u.id and dados.papel == "operador":
+            raise HTTPException(400, "Você não pode tirar o próprio papel de chefe.")
         for k, v in dados.model_dump(exclude_none=True).items():
             setattr(alvo, k, v)
         s.add(Historico(usuario_id=u.id, texto=f"{u.nome} ajustou {alvo.nome}: "

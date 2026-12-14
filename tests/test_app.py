@@ -14,7 +14,7 @@ import pytest
 ISSUER = "http://keycloak.teste/realms/brconnecta"
 os.environ.update(
     ESCALA_DATA_DIR=tempfile.mkdtemp(prefix="escala-teste-"), SYNC_DESLIGADO="1", APP_URL="http://testserver",
-    OIDC_ISSUER=ISSUER, OIDC_CLIENT_ID="flexcast-escala", OIDC_CLIENT_SECRET="segredo-teste", MOCK_ISSUER=ISSUER,
+    AUTH_MODO="keycloak", OIDC_ISSUER=ISSUER, OIDC_CLIENT_ID="flexcast-escala", OIDC_CLIENT_SECRET="segredo-teste", MOCK_ISSUER=ISSUER,
     GWAPI_BASE_URL="http://gwapi.teste", GWAPI_CLIENT="flexcast-escala", GWAPI_SECRET_HEX="a3f5" * 16)
 os.environ.pop("DATABASE_URL", None)
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))

@@ -29,8 +29,11 @@ faltando=()
 FONTE=$(grep -E '^CONEXA_FONTE=' "$ENV_FILE" | cut -d= -f2 | cut -d' ' -f1 || true)
 if [[ "${FONTE:-gwapi}" == "api" ]]; then FONTE_VARS="CONEXA_BASE_URL CONEXA_TOKEN"; HEX_VARS="SECRET_KEY"
 else FONTE_VARS="GWAPI_BASE_URL GWAPI_CLIENT GWAPI_SECRET_HEX"; HEX_VARS="SECRET_KEY GWAPI_SECRET_HEX"; fi
-for v in ENVIRONMENT ENV_SLUG APP_HTTP_PORT APP_URL DATABASE_URL SECRET_KEY OIDC_ISSUER OIDC_CLIENT_ID \
-         OIDC_CLIENT_SECRET $FONTE_VARS; do
+# login: local (login e senha por pessoa — padrão) ou keycloak (BR Conecta)
+MODO=$(grep -E '^AUTH_MODO=' "$ENV_FILE" | cut -d= -f2 | cut -d' ' -f1 || true)
+if [[ "${MODO:-local}" == "keycloak" ]]; then LOGIN_VARS="OIDC_ISSUER OIDC_CLIENT_ID OIDC_CLIENT_SECRET"
+else LOGIN_VARS=""; fi
+for v in ENVIRONMENT ENV_SLUG APP_HTTP_PORT APP_URL DATABASE_URL SECRET_KEY $LOGIN_VARS $FONTE_VARS; do
   grep -Eq "^${v}=.+" "$ENV_FILE" || faltando+=("$v")
 done
 (( ${#faltando[@]} == 0 )) || { echo "faltando em $ENV_FILE: ${faltando[*]}" >&2; exit 1; }

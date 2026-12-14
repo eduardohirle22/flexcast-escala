@@ -29,3 +29,12 @@ em uso sem esperar o grant do gwapi. **Desvio consciente do runbook §7.1** ("ne
 Alexandre. Mitigações: token só no `.env` do servidor (nunca em tela, log ou banco); só leitura de reservas das 4
 salas-estúdio e nome do cliente; e-mails/telefones das observações mascarados; respeito ao limite de 60 req/min.
 A troca para o gwapi é só de configuração (`CONEXA_FONTE=gwapi` + `GWAPI_*`), sem mudança de código.
+
+## ADR-007 · Login e senha próprios do app (14/12/2026)
+Por decisão do Eduardo, cada pessoa (operadores e chefes) entra com login e senha do próprio app
+(`AUTH_MODO=local`); o chefe cadastra a equipe, define as senhas iniciais e pode redefini-las. **Desvio do
+guia "padrão BR Conecta"** (o app passa a guardar credenciais): avisar o Alexandre. Mitigações: só o hash
+PBKDF2-SHA256 (390 mil iterações, sal por senha), mínimo de 8 caracteres, 8 erros em 10 min bloqueiam o login e o
+IP, mesma mensagem para login inexistente e senha errada, redefinir/trocar a senha encerra as outras sessões,
+sessões no servidor com cookie httpOnly, primeiro chefe criado por `ADMIN_LOGIN`/`ADMIN_SENHA` no `.env`.
+O Keycloak continua no código: voltar é só `AUTH_MODO=keycloak` + `OIDC_*`.

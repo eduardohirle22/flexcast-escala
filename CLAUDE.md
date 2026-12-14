@@ -9,7 +9,9 @@ Preto #111111, Montserrat/Poppins/Inter embutidas; tokens em `web/css/app.css`, 
   nonce novo a cada tentativa, só os 4 headers X-GWAPI-*, timeout 35 s, retry só 429/5xx, logar request-id e nunca payload).
 - Fonte alternativa `CONEXA_FONTE=api` (`app/conexa_api.py`, token no env) em uso até o grant do gwapi (ADR-006).
   As duas fontes devolvem linhas no mesmo formato; mudanças na leitura precisam passar nas duas.
-- Login **só pelo Keycloak** (`app/auth.py`): code + PKCE S256, client confidencial, sessão no servidor, deny-by-default.
+- Login (`app/auth.py`, `AUTH_MODO`): `local` (padrão, ADR-007) = login e senha por pessoa, hash PBKDF2, limite de
+  tentativas, chefe cadastra/redefine; `keycloak` = code + PKCE S256. Sessão no servidor, deny-by-default.
+  Nunca guardar nem registrar senha em texto; trocar/redefinir senha encerra as outras sessões.
 - Segredos só em env (hex). Em `ENVIRONMENT=HML|PROD` o app aborta se faltar algum (`app/config.py`).
 - Deploy: `docker-compose.yml` + `deploy/Caddyfile` + `deploy.sh --env-file .env.hml|.env.prod` no appstack.
   O agente não faz deploy em produção: prepara e reporta os comandos.

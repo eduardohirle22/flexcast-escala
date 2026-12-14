@@ -27,8 +27,9 @@ Gravações fora do Conexa (eventos do prédio, demandas internas, externas) sã
 - **Dados do Conexa pelo gwapi** (HMAC-SHA256, operações nomeadas), módulo `app/gwapi.py`; pedido de acesso em
   [docs/solicitacao-gwapi.md](docs/solicitacao-gwapi.md). Enquanto o grant não sai, o app lê **direto da API v2 do
   Conexa** com token (`CONEXA_FONTE=api`, `app/conexa_api.py`) — desvio registrado no ADR-006.
-- **Login pelo Keycloak** (BR Conecta, realm `brconnecta`), Authorization Code + PKCE S256 com client confidencial;
-  sem senhas locais. Papéis `escala:chefe` / `escala:operador` por grupo. Ver [docs/keycloak.md](docs/keycloak.md).
+- **Login e senha por pessoa** (`AUTH_MODO=local`, ADR-007): o chefe cadastra operadores e chefes em Equipe,
+  define a senha inicial e pode redefinir; cada um troca a própria em "Minha senha". Senhas só em hash PBKDF2.
+  Alternativa pronta: Keycloak/BR Conecta (`AUTH_MODO=keycloak`, [docs/keycloak.md](docs/keycloak.md)).
 - **Hospedagem no appstack** (Docker, Caddy próprio, HAProxy com TLS, banco próprio no PG18 central), só VPN/LAN.
   Passo a passo em [docs/implantacao.md](docs/implantacao.md).
 - **Código no GitLab** `gitlab.broffices.com.br/broffices1/flexcast-escala`.
@@ -43,7 +44,8 @@ py -3.11 -m venv .venv
 .venv\Scripts\python.exe tests\demo_local.py
 ```
 
-Abra http://localhost:8030 e escolha um usuário de exemplo no Keycloak simulado. O gwapi simulado confere a
+Abra http://localhost:8030 e entre com o chefe de demonstração (`DEMO_CHEFE_LOGIN`/`DEMO_CHEFE_SENHA` em
+`tests/demo_local.py`, só para a demo local). Com `DEMO_AUTH=keycloak`, a demo usa o Keycloak simulado. O gwapi simulado confere a
 assinatura HMAC como o real e devolve reservas de exemplo. Dados da demo em `data-demo/`.
 
 Testes (Keycloak e gwapi simulados, inclusive as provas de falha 401/403/429/5xx):

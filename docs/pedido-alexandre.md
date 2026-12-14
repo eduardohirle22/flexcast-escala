@@ -2,7 +2,7 @@
 
 Alexandre, preciso da sua ajuda para colocar no ar, em **homologação**, o FlexCast Escala: agenda dos estúdios
 (lida do Conexa) e escala dos operadores. Ele segue o runbook: Docker no appstack com Caddy próprio, login pelo
-Keycloak, banco próprio no PG18 e segredos hex. O passo a passo completo está em `docs/implantacao.md`.
+banco próprio no PG18 e segredos hex. O login é do próprio app (login e senha por pessoa, ver item 3). O passo a passo completo está em `docs/implantacao.md`.
 
 **Código:** https://github.com/eduardohirle22/flexcast-escala (privado; branch `main`).
 Provisório no GitHub porque o SSH do GitLab recusa as minhas chaves (ver item 6).
@@ -20,7 +20,13 @@ Incluir no `pg_dump` diário.
 - Certificado ACME DNS-01 (Cloudflare) para esse nome.
 - Backend HAProxy `escala-hml` → `10.20.1.34:8090` (porta conferida livre em 12/12).
 
-## 3. Keycloak (authhml, realm `brconnecta`)
+## 3. Login — decisão para sua ciência
+Por decisão minha, cada pessoa entra com **login e senha do próprio app** (`AUTH_MODO=local`, ADR-007): eu, como
+chefe, cadastro a equipe e redefino senhas. Senhas só em hash PBKDF2, limite de tentativas, sessões no servidor.
+O primeiro chefe vem de `ADMIN_LOGIN`/`ADMIN_SENHA` no `.env.hml` (apagar a senha de lá depois do primeiro acesso).
+**Não é preciso criar client no Keycloak agora.** Se um dia quisermos o BR Conecta, é só configurar:
+
+### Keycloak (opcional — authhml, realm `brconnecta`)
 - Client **confidencial** `flexcast-escala-hml`, Standard flow, PKCE S256.
 - Redirect URI: `https://escala-hml.broffices.com.br/auth/callback`. Post-logout: `https://escala-hml.broffices.com.br/`.
 - Roles do client: `escala:chefe` e `escala:operador`, com o mapper de client roles no access token.

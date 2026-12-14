@@ -141,6 +141,13 @@ tr:last-child td { border-bottom: 0; }
 .login h1 { font-size: 1.25rem; margin-bottom: 8px; }
 .login .btn { width: 100%; padding: 10px 14px; margin-top: 20px; }
 .erro { color: var(--error); font-size: 13px; min-height: 18px; }
+.form-login { text-align: left; margin-top: 20px; }
+.form-login input { width: 100%; }
+.form-login .btn { margin-top: 8px; }
+.senha { display: flex; gap: 6px; }
+.senha input { flex: 1; min-width: 0; }
+.senha .btn { width: auto; margin-top: 0; padding: 6px 10px; }
+td.acoes, td.mono { white-space: nowrap; }
 
 .dia-titulo { font-family: var(--font-sub); font-weight: 600; font-size: 16px; color: var(--gray); margin: 24px 0 8px; }
 .vazio { color: var(--text-muted); padding: 32px 0; text-align: center; }

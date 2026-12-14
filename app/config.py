@@ -39,6 +39,17 @@ APP_URL = os.environ.get("APP_URL", "http://localhost:8000").rstrip("/")  # ende
 COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "1" if APP_URL.startswith("https://") else "0") == "1"
 SESSAO_MAX_HORAS = int(os.environ.get("SESSAO_MAX_HORAS", "10"))  # = SSO Session Max do realm
 
+# ---------------------------------------------------------------- login
+# local    = login e senha por pessoa, definidos pelo chefe (em uso agora — ADR-007)
+# keycloak = BR Conecta (padrão da casa), quando o client for liberado
+AUTH_MODO = os.environ.get("AUTH_MODO", "local").lower()
+if AUTH_MODO not in ("local", "keycloak"):
+    raise SystemExit(f"AUTH_MODO inválido: {AUTH_MODO!r} (use local ou keycloak)")
+# primeiro chefe do login local: criado na subida se ainda não houver nenhum chefe com senha
+ADMIN_LOGIN = os.environ.get("ADMIN_LOGIN", "").strip().lower()
+ADMIN_SENHA = os.environ.get("ADMIN_SENHA", "")
+ADMIN_NOME = os.environ.get("ADMIN_NOME", "Chefe")
+
 # ---------------------------------------------------------------- Keycloak (guia "padrão BR Conecta")
 OIDC_ISSUER = os.environ.get("OIDC_ISSUER", "").rstrip("/")  # https://authhml.broffices.com.br/realms/brconnecta
 OIDC_CLIENT_ID = os.environ.get("OIDC_CLIENT_ID", "flexcast-escala")
@@ -70,7 +81,8 @@ SYNC_DESLIGADO = os.environ.get("SYNC_DESLIGADO", "0") == "1"
 if AMBIENTE != "DEV":
     _fonte = (("GWAPI_BASE_URL", "GWAPI_CLIENT", "GWAPI_SECRET_HEX") if CONEXA_FONTE == "gwapi"
               else ("CONEXA_BASE_URL", "CONEXA_TOKEN"))
-    _faltando = [n for n in ("DATABASE_URL", "APP_URL", "OIDC_ISSUER", "OIDC_CLIENT_SECRET", *_fonte)
+    _login = ("OIDC_ISSUER", "OIDC_CLIENT_SECRET") if AUTH_MODO == "keycloak" else ()
+    _faltando = [n for n in ("DATABASE_URL", "APP_URL", *_login, *_fonte)
                  if not os.environ.get(n)]
     if _faltando:
         raise SystemExit("Variáveis obrigatórias ausentes: " + ", ".join(_faltando))

@@ -1,6 +1,9 @@
-"""Login pelo Keycloak (guia "padrão BR Conecta") — o app não guarda senha nenhuma.
+"""Login: local (login e senha por pessoa, AUTH_MODO=local) ou Keycloak (padrão BR Conecta, AUTH_MODO=keycloak).
 
-Fluxo (client confidencial, Authorization Code + PKCE S256, backend-for-frontend):
+Local: senhas definidas pelo chefe, guardadas só como hash PBKDF2-SHA256 com sal; limite de tentativas por
+login e por IP; redefinir a senha encerra as sessões abertas da pessoa.
+
+Keycloak — fluxo (client confidencial, Authorization Code + PKCE S256, backend-for-frontend):
 1. /auth/login gera state, nonce e code_verifier (cookie assinado de 10 min) e redireciona ao Keycloak.
 2. /auth/callback troca o code no token endpoint (client_secret + code_verifier).
 3. Valida o ID token e o access token pela JWKS do realm: assinatura, iss, aud/azp, exp e nonce.
@@ -11,6 +14,9 @@ Fluxo (client confidencial, Authorization Code + PKCE S256, backend-for-frontend
 """
 import base64
 import hashlib
+import hmac
+import logging
+import re
 import secrets
 import time
 from datetime import timedelta
@@ -21,7 +27,7 @@ import jwt
 from fastapi import Depends, HTTPException, Request
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 
-from .config import (APP_URL, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET, OIDC_ISSUER, ROLE_CHEFE, ROLE_OPERADOR,
+from .config import (ADMIN_LOGIN, ADMIN_NOME, ADMIN_SENHA, APP_URL, AUTH_MODO, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET, OIDC_ISSUER, ROLE_CHEFE, ROLE_OPERADOR,
                      SECRET_KEY, SESSAO_MAX_HORAS)
 from .db import Sessao, Usuario, agora, sessao
 
@@ -32,8 +38,120 @@ TRANSPORTE_TESTE: httpx.AsyncBaseTransport | None = None
 _cache: dict = {"disc": None, "disc_t": 0.0, "jwks": None, "jwks_t": 0.0}
 
 
+log = logging.getLogger("auth")
+
+
 class ErroLogin(Exception):
     pass
+
+
+# ------------------------------------------------------------------ senhas (login local)
+_ITER = 390_000
+SENHA_MIN = 8
+LOGIN_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{2,39}$")
+_HASH_FALSO = None  # usado quando o login não existe, para o tempo de resposta não denunciar
+
+
+def hash_senha(senha: str) -> str:
+    sal = secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", senha.encode(), bytes.fromhex(sal), _ITER)
+    return f"pbkdf2_sha256${_ITER}${sal}${dk.hex()}"
+
+
+def confere_senha(senha: str, guardado: str | None) -> bool:
+    try:
+        _, it, sal, h = (guardado or "").split("$")
+        dk = hashlib.pbkdf2_hmac("sha256", senha.encode(), bytes.fromhex(sal), int(it))
+        return hmac.compare_digest(dk.hex(), h)
+    except (ValueError, TypeError):
+        return False
+
+
+def validar_senha(senha: str):
+    if len(senha or "") < SENHA_MIN:
+        raise ValueError(f"A senha precisa ter pelo menos {SENHA_MIN} caracteres.")
+    if len(senha) > 128:
+        raise ValueError("A senha pode ter no máximo 128 caracteres.")
+
+
+def normalizar_login(login: str) -> str:
+    login = (login or "").strip().lower()
+    if not LOGIN_RE.match(login):
+        raise ValueError("Login inválido: use de 3 a 40 letras minúsculas, números, ponto, hífen ou sublinhado.")
+    return login
+
+
+_tentativas: dict[str, list[float]] = {}
+MAX_FALHAS, JANELA = 8, 600
+
+
+def _bloqueado(*chaves: str) -> bool:
+    t = time.time()
+    for c in chaves:
+        _tentativas[c] = [x for x in _tentativas.get(c, []) if t - x < JANELA]
+    return any(len(_tentativas[c]) >= MAX_FALHAS for c in chaves)
+
+
+def login_local(login: str, senha: str, ip: str) -> str:
+    """Confere login e senha e devolve o id de uma nova sessão. Mensagem de erro sempre genérica."""
+    global _HASH_FALSO
+    login = (login or "").strip().lower()
+    chaves = (f"l:{login}", f"ip:{ip}")
+    if _bloqueado(*chaves):
+        raise ErroLogin("Muitas tentativas. Aguarde 10 minutos e tente de novo.")
+    with sessao() as s:
+        u = s.query(Usuario).filter_by(login=login).one_or_none() if login else None
+        if u is None:
+            _HASH_FALSO = _HASH_FALSO or hash_senha(secrets.token_hex(8))
+            confere_senha(senha or "", _HASH_FALSO)
+            ok = False
+        else:
+            ok = confere_senha(senha or "", u.senha_hash)
+        if not ok or not u.ativo:
+            for c in chaves:
+                _tentativas.setdefault(c, []).append(time.time())
+            log.warning("login local recusado (login=%s)", login[:40])
+            raise ErroLogin("Login ou senha inválidos." if not ok else "Seu acesso foi desativado pelo chefe.")
+        _tentativas.pop(chaves[0], None)
+        return _nova_sessao(s, u.id)
+
+
+def _nova_sessao(s, usuario_id: int, id_token: str = "") -> str:
+    sid = secrets.token_hex(32)
+    s.add(Sessao(id=hashlib.sha256(sid.encode()).hexdigest(), usuario_id=usuario_id, id_token=id_token,
+                 expira_em=agora() + timedelta(hours=SESSAO_MAX_HORAS)))
+    s.query(Sessao).filter(Sessao.expira_em < agora()).delete()
+    return sid
+
+
+def encerrar_sessoes(s, usuario_id: int, exceto: str | None = None):
+    q = s.query(Sessao).filter(Sessao.usuario_id == usuario_id)
+    if exceto:
+        q = q.filter(Sessao.id != hashlib.sha256(exceto.encode()).hexdigest())
+    q.delete()
+
+
+def garantir_primeiro_chefe():
+    """Login local: cria o primeiro chefe (ADMIN_LOGIN/ADMIN_SENHA) se ainda não há chefe com senha."""
+    if AUTH_MODO != "local":
+        return
+    with sessao() as s:
+        tem = s.query(Usuario).filter(Usuario.papel == "chefe", Usuario.senha_hash.isnot(None),
+                                      Usuario.ativo.is_(True)).first()
+        if tem:
+            return
+        if not (ADMIN_LOGIN and ADMIN_SENHA):
+            log.error("Nenhum chefe com login e senha. Defina ADMIN_LOGIN e ADMIN_SENHA e reinicie o app.")
+            return
+        login = normalizar_login(ADMIN_LOGIN)
+        validar_senha(ADMIN_SENHA)
+        if s.query(Usuario).filter_by(login=login).first():
+            log.error("ADMIN_LOGIN %s já existe e não é chefe ativo com senha; nada foi alterado.", login)
+            return
+        u = Usuario(sub=f"local:{secrets.token_hex(8)}", nome=ADMIN_NOME, login=login,
+                    senha_hash=hash_senha(ADMIN_SENHA), papel="chefe", opera=False)
+        s.add(u)
+        log.info("primeiro chefe criado: %s", login)
 
 
 def configurado() -> bool:
@@ -142,11 +260,8 @@ async def concluir_login(code: str, state: str, cookie_oidc: str | None) -> str:
             u.nome, u.email, u.papel = nome, email, papel
         if not u.ativo:
             raise ErroLogin("seu acesso ao FlexCast Escala foi desativado pelo chefe")
-        sid = secrets.token_hex(32)
-        s.add(Sessao(id=hashlib.sha256(sid.encode()).hexdigest(), usuario_id=u.id,
-                     id_token=tokens["id_token"], expira_em=agora() + timedelta(hours=SESSAO_MAX_HORAS)))
-        s.query(Sessao).filter(Sessao.expira_em < agora()).delete()
-    return sid
+        s.flush()
+        return _nova_sessao(s, u.id, tokens["id_token"])
 
 
 def _sessao_do_cookie(valor: str | None):
@@ -168,7 +283,7 @@ async def url_logout(cookie: str | None) -> str:
     if cookie:
         with sessao() as s:
             s.query(Sessao).filter_by(id=hashlib.sha256(cookie.encode()).hexdigest()).delete()
-    if not configurado():
+    if AUTH_MODO != "keycloak" or not configurado():
         return "/"
     fim = (await descoberta()).get("end_session_endpoint")
     if not fim:

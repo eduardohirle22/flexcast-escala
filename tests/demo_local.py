@@ -1,5 +1,8 @@
 """Demonstração local, sem VPN: sobe o Keycloak simulado (8021), o gwapi simulado (8020) e o app (8030).
-Dados ficam em data-demo/ (ignorado pelo git). Abra http://localhost:8030 e escolha um usuário de exemplo.
+Dados ficam em data-demo/ (ignorado pelo git). Abra http://localhost:8030.
+
+Login local (padrão): entre com o chefe de demonstração abaixo (DEMO_CHEFE_*) e cadastre a equipe em Equipe.
+Para ver o login pelo Keycloak simulado: defina DEMO_AUTH=keycloak antes de rodar.
 
     .venv\\Scripts\\python.exe tests\\demo_local.py
 """
@@ -9,8 +12,11 @@ import threading
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent.parent
+# credenciais SÓ da demonstração local (DEV, banco em data-demo/); nunca use em HML/PROD
+DEMO_CHEFE_LOGIN, DEMO_CHEFE_SENHA = "chefe", "demo-chefe-2026"
 os.environ.update(
-    ENVIRONMENT="DEV", ESCALA_DATA_DIR=str(RAIZ / "data-demo"), APP_URL="http://localhost:8030",
+    AUTH_MODO=os.environ.get("DEMO_AUTH", "local"), ADMIN_LOGIN=DEMO_CHEFE_LOGIN, ADMIN_SENHA=DEMO_CHEFE_SENHA,
+    ADMIN_NOME="Chefe Demonstração", ENVIRONMENT="DEV", ESCALA_DATA_DIR=str(RAIZ / "data-demo"), APP_URL="http://localhost:8030",
     OIDC_ISSUER="http://127.0.0.1:8021/realms/brconnecta", OIDC_CLIENT_ID="flexcast-escala",
     OIDC_CLIENT_SECRET="segredo-teste", GWAPI_BASE_URL="http://127.0.0.1:8020", GWAPI_CLIENT="flexcast-escala",
     GWAPI_SECRET_HEX="a3f5" * 16)

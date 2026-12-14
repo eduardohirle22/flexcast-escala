@@ -3,6 +3,8 @@
 
 const $app = document.getElementById('app');
 let eu = null;
+let modoLogin = 'local'; // local (login e senha por pessoa) | keycloak (BR Conecta)
+const LOCAL = () => modoLogin === 'local';
 const DIAS = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo'];
 const NIVEIS = { 1: 'Nível 1 · iniciante', 2: 'Nível 2 · pleno', 3: 'Nível 3 · sênior' };
 
@@ -54,17 +56,69 @@ function modal(html, aoMontar) {
 }
 
 // ------------------------------------------------------------ login e navegação
-// O login é todo no Keycloak (BR Conecta): o servidor faz o fluxo OIDC e guarda a sessão num cookie httpOnly.
+// Login local: login e senha (o servidor guarda só o hash e a sessão vai num cookie httpOnly).
+// Keycloak: o servidor faz o fluxo OIDC com o BR Conecta.
 function mostrarLogin() {
   document.getElementById('topbar').hidden = true;
-  $app.innerHTML = `
-    <div class="login">
-      <div class="brand"><img class="brand-logo" src="/static/img/logo-flexcast.png" alt="FlexCast"><span class="brand-app">Escala</span></div>
+  const topo = `<div class="brand"><img class="brand-logo" src="/static/img/logo-flexcast.png" alt="FlexCast"><span class="brand-app">Escala</span></div>
       <h1>Escala de operadores</h1>
-      <p class="muted">Agenda dos estúdios e quem opera cada gravação.</p>
+      <p class="muted">Agenda dos estúdios e quem opera cada gravação.</p>`;
+  if (!LOCAL()) {
+    $app.innerHTML = `<div class="login">${topo}
       <a class="btn" href="/auth/login">Entrar com BR Conecta</a>
-      <p class="small muted" style="margin-top:16px">Use sua conta corporativa. O acesso é liberado pelo grupo no Keycloak.</p>
-    </div>`;
+      <p class="small muted" style="margin-top:16px">Use sua conta corporativa. O acesso é liberado pelo grupo no Keycloak.</p></div>`;
+    return;
+  }
+  $app.innerHTML = `<div class="login">${topo}
+    <form id="fl" class="form-login" autocomplete="on">
+      <div class="field"><label for="l-login">Login</label>
+        <input id="l-login" name="login" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus></div>
+      <div class="field"><label for="l-senha">Senha</label>
+        <div class="senha"><input id="l-senha" name="senha" type="password" autocomplete="current-password" required>
+        <button type="button" class="btn ghost sm" data-ver>Mostrar</button></div></div>
+      <div class="erro" id="l-erro" role="alert"></div>
+      <button class="btn">Entrar</button>
+    </form>
+    <p class="small muted" style="margin-top:16px">Esqueceu a senha? Peça ao chefe da operação para redefinir.</p></div>`;
+  ligarVerSenha($app);
+  const f = $app.querySelector('#fl');
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const erro = f.querySelector('#l-erro'); erro.textContent = '';
+    const r = await fetch('/auth/entrar', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ login: f.login.value.trim(), senha: f.senha.value }) });
+    if (!r.ok) { erro.textContent = (await r.json().catch(() => ({}))).detail || 'Não foi possível entrar.'; f.senha.select(); return; }
+    eu = await api('GET', '/api/me'); iniciar();
+  };
+}
+
+function ligarVerSenha(raiz) {
+  raiz.querySelectorAll('[data-ver]').forEach(b => b.onclick = () => {
+    const i = b.previousElementSibling; const ver = i.type === 'password';
+    i.type = ver ? 'text' : 'password'; b.textContent = ver ? 'Ocultar' : 'Mostrar';
+  });
+}
+
+const campoSenha = (nome, rotulo, auto = 'new-password') => `<div class="field"><label>${rotulo}</label>
+  <div class="senha"><input name="${nome}" type="password" minlength="8" maxlength="128" autocomplete="${auto}" required>
+  <button type="button" class="btn ghost sm" data-ver>Mostrar</button></div></div>`;
+
+function formMinhaSenha() {
+  modal(`<h2>Trocar minha senha</h2>
+    <form id="fs">${campoSenha('atual', 'Senha atual', 'current-password')}${campoSenha('nova', 'Nova senha (mínimo 8 caracteres)')}
+      ${campoSenha('conf', 'Repita a nova senha')}
+      <div class="row"><span class="grow"></span><button type="button" class="btn ghost" id="cancelar">Cancelar</button><button class="btn">Trocar</button></div>
+    </form>`, (m, fechar) => {
+    ligarVerSenha(m);
+    m.querySelector('#cancelar').onclick = fechar;
+    m.querySelector('#fs').onsubmit = async e => {
+      e.preventDefault(); const f = e.target;
+      if (f.nova.value !== f.conf.value) return toast('A confirmação não bate com a nova senha.', true);
+      if (await tentar(() => api('POST', '/api/me/senha', { atual: f.atual.value, nova: f.nova.value }))) {
+        fechar(); toast('Senha trocada. Os outros aparelhos foram desconectados.');
+      }
+    };
+  });
 }
 
 function rotas() {
@@ -82,6 +136,8 @@ function iniciar() {
   document.getElementById('topbar').hidden = false;
   document.getElementById('quem').textContent = eu.nome;
   document.getElementById('avatar').textContent = iniciais(eu.nome);
+  const bs = document.getElementById('minha-senha');
+  bs.hidden = !LOCAL(); bs.onclick = formMinhaSenha;
   navegar();
 }
 
@@ -418,35 +474,111 @@ function linhaJanela(ini, fim) {
 }
 
 // ------------------------------------------------------------ EQUIPE (chefe)
-// Pessoas e papéis vêm do Keycloak: quem entra pela primeira vez aparece aqui. O chefe ajusta só o que é da escala.
+// Login local: o chefe cadastra cada pessoa com login e senha e pode redefinir a senha.
+// Keycloak: pessoas e papéis vêm dos grupos; o chefe ajusta só o que é da escala.
 async function telaEquipe() {
   $app.innerHTML = '<p class="muted">Carregando…</p>';
   const lista = await tentar(() => api('GET', '/api/usuarios'));
   if (!lista) return;
+  const nota = LOCAL()
+    ? 'Cadastre cada pessoa com um login e uma senha inicial e passe para ela pessoalmente. Ela pode trocar a senha em “Minha senha”; se esquecer, use “Senha” para definir outra. Chefes também têm login próprio.'
+    : 'Para incluir alguém, coloque a pessoa no grupo do app no Keycloak (BR Conecta): ela aparece aqui no primeiro login. Chefe ou operador também é definido lá.';
   $app.innerHTML = `
-    <div class="toolbar"><h1>Equipe</h1></div>
-    <div class="note">Para incluir alguém, coloque a pessoa no grupo do app no Keycloak (BR Conecta): ela aparece aqui no primeiro login.
-      Chefe ou operador também é definido lá. Aqui você ajusta nível, WhatsApp, se entra na escala e se está ativa.</div>
+    <div class="toolbar"><h1>Equipe</h1><span class="grow"></span>${LOCAL() ? '<button class="btn" id="nova">+ Nova pessoa</button>' : ''}</div>
+    <div class="note">${nota}</div>
     <div class="card tablewrap"><table>
-      <tr><th>Nome</th><th>E-mail</th><th>WhatsApp</th><th>Nível</th><th>Papel</th><th>Na escala</th><th>Status</th><th></th></tr>
+      <tr><th>Nome</th><th>${LOCAL() ? 'Login' : 'E-mail'}</th><th>WhatsApp</th><th>Nível</th><th>Papel</th><th>Na escala</th><th>Status</th><th></th></tr>
       ${lista.map(p => `<tr class="${p.ativo ? '' : 'muted'}">
-        <td><b>${esc(p.nome)}</b></td><td>${esc(p.email)}</td><td>${esc(p.telefone) || '<span class="muted">—</span>'}</td>
-        <td>${p.nivel}</td><td>${p.papel === 'chefe' ? 'Chefe' : 'Operador'}</td>
+        <td><b>${esc(p.nome)}</b>${p.id === eu.id ? ' <span class="small muted">(você)</span>' : ''}</td>
+        <td class="mono">${LOCAL() ? (esc(p.login) || '<span class="muted">sem login</span>') : esc(p.email)}</td>
+        <td>${esc(p.telefone) || '<span class="muted">—</span>'}</td>
+        <td>${p.nivel}</td><td>${p.papel === 'chefe' ? '<span class="chip g">Chefe</span>' : 'Operador'}</td>
         <td>${p.opera ? 'sim' : 'não'}</td>
         <td><span class="chip ${p.ativo ? 'g' : 'r'}">${p.ativo ? 'Ativo' : 'Desativado'}</span></td>
-        <td><button class="btn ghost sm" data-ed="${p.id}">Editar</button></td></tr>`).join('')}
+        <td class="acoes"><button class="btn ghost sm" data-ed="${p.id}">Editar</button>
+          ${LOCAL() ? `<button class="btn ghost sm" data-senha="${p.id}">${p.login ? 'Senha' : 'Criar login'}</button>` : ''}</td></tr>`).join('')}
     </table></div>
     <p class="small muted">O nível define quais gravações a pessoa recebe na sugestão automática (lives e transmissões pedem nível 2 por padrão — ajuste em Configurações).</p>`;
-  $app.querySelectorAll('[data-ed]').forEach(b => b.onclick = () => formPessoa(lista.find(p => p.id === +b.dataset.ed)));
+  const achar = id => lista.find(p => p.id === +id);
+  $app.querySelectorAll('[data-ed]').forEach(b => b.onclick = () => formPessoa(achar(b.dataset.ed)));
+  $app.querySelectorAll('[data-senha]').forEach(b => b.onclick = () => formRedefinirSenha(achar(b.dataset.senha)));
+  $app.querySelector('#nova')?.addEventListener('click', formNovaPessoa);
+}
+
+const opcoesNivel = sel => [1, 2, 3].map(n => `<option value="${n}" ${n === sel ? 'selected' : ''}>${NIVEIS[n]}</option>`).join('');
+
+function formNovaPessoa() {
+  modal(`<h2>Nova pessoa</h2>
+    <form id="fn" autocomplete="off">
+      <div class="field"><label>Nome</label><input name="nome" required maxlength="120"></div>
+      <div class="field"><label>Login (para entrar no app)</label>
+        <input name="login" required autocapitalize="none" spellcheck="false" placeholder="ex.: ana.silva">
+        <div class="small muted">3 a 40 letras minúsculas, números, ponto, hífen ou sublinhado.</div></div>
+      ${campoSenha('senha', 'Senha inicial (mínimo 8 caracteres)')}
+      <div class="field"><label>Papel</label><select name="papel">
+        <option value="operador">Operador — vê a própria escala e a disponibilidade</option>
+        <option value="chefe">Chefe — monta a escala e cadastra a equipe</option></select></div>
+      <div class="field"><label>Nível</label><select name="nivel">${opcoesNivel(1)}</select></div>
+      <div class="field"><label>WhatsApp (com DDD)</label><input name="telefone" placeholder="62 99999-0000"></div>
+      <div class="row"><span class="grow"></span><button type="button" class="btn ghost" id="cancelar">Cancelar</button><button class="btn">Cadastrar</button></div>
+    </form>`, (m, fechar) => {
+    ligarVerSenha(m);
+    const f = m.querySelector('#fn');
+    f.nome.oninput = () => { if (!f.login.dataset.mexeu) f.login.value = sugerirLogin(f.nome.value); };
+    f.login.oninput = () => { f.login.dataset.mexeu = '1'; f.login.value = f.login.value.toLowerCase(); };
+    m.querySelector('#cancelar').onclick = fechar;
+    f.onsubmit = async e => {
+      e.preventDefault();
+      const corpo = { nome: f.nome.value.trim(), login: f.login.value.trim(), senha: f.senha.value, papel: f.papel.value,
+        nivel: +f.nivel.value, telefone: f.telefone.value };
+      const r = await tentar(() => api('POST', '/api/usuarios', corpo));
+      if (r) { fechar(); toast(`${r.nome} cadastrado. Login: ${r.login}`); telaEquipe(); }
+    };
+  });
+}
+
+function sugerirLogin(nome) {
+  const p = nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9 ]/g, '').trim().split(/\s+/).filter(Boolean);
+  return p.length > 1 ? `${p[0]}.${p[p.length - 1]}` : (p[0] || '');
+}
+
+function formRedefinirSenha(p) {
+  const novo = !p.login;
+  modal(`<h2>${novo ? 'Criar login' : 'Redefinir senha'}</h2>
+    <p class="small muted" style="margin-top:-8px">${esc(p.nome)}${novo ? '' : ` · login <span class="mono">${esc(p.login)}</span>`}</p>
+    <form id="fr" autocomplete="off">
+      ${novo ? `<div class="field"><label>Login</label><input name="login" required autocapitalize="none" spellcheck="false" value="${esc(sugerirLogin(p.nome))}"></div>` : ''}
+      ${campoSenha('senha', novo ? 'Senha inicial (mínimo 8 caracteres)' : 'Nova senha (mínimo 8 caracteres)')}${campoSenha('conf', 'Repita a nova senha')}
+      <p class="small muted">${p.id === eu.id ? 'É a sua própria senha.' : 'A pessoa será desconectada e precisará entrar com a senha nova.'}</p>
+      <div class="row"><span class="grow"></span><button type="button" class="btn ghost" id="cancelar">Cancelar</button><button class="btn">Redefinir</button></div>
+    </form>`, (m, fechar) => {
+    ligarVerSenha(m);
+    m.querySelector('#cancelar').onclick = fechar;
+    m.querySelector('#fr').onsubmit = async e => {
+      e.preventDefault(); const f = e.target;
+      if (f.senha.value !== f.conf.value) return toast('As duas senhas não são iguais.', true);
+      const corpo = { senha: f.senha.value };
+      if (novo) corpo.login = f.login.value.trim().toLowerCase();
+      if (await tentar(() => api('POST', `/api/usuarios/${p.id}/senha`, corpo))) {
+        fechar(); toast(novo ? `Login de ${p.nome} criado: ${corpo.login}` : `Senha de ${p.nome} redefinida.`);
+        if (novo) telaEquipe();
+      }
+    };
+  });
 }
 
 function formPessoa(p) {
   modal(`
     <h2>${esc(p.nome)}</h2>
-    <p class="small muted" style="margin-top:-8px">${esc(p.email)} · ${p.papel === 'chefe' ? 'Chefe' : 'Operador'} (definido no Keycloak)</p>
+    ${LOCAL() ? `<p class="small muted" style="margin-top:-8px">login <span class="mono">${esc(p.login) || '—'}</span></p>`
+    : `<p class="small muted" style="margin-top:-8px">${esc(p.email)} · ${p.papel === 'chefe' ? 'Chefe' : 'Operador'} (definido no Keycloak)</p>`}
     <form id="fp">
+      ${LOCAL() ? `<div class="field"><label>Nome</label><input name="nome" value="${esc(p.nome)}" required maxlength="120"></div>
+      <div class="field"><label>Papel</label><select name="papel" ${p.id === eu.id ? 'disabled' : ''}>
+        <option value="operador" ${p.papel === 'operador' ? 'selected' : ''}>Operador</option>
+        <option value="chefe" ${p.papel === 'chefe' ? 'selected' : ''}>Chefe</option></select></div>` : ''}
       <div class="field"><label>WhatsApp (com DDD)</label><input name="telefone" value="${esc(p.telefone)}" placeholder="62 99999-0000"></div>
-      <div class="field"><label>Nível</label><select name="nivel">${[1, 2, 3].map(n => `<option value="${n}" ${n === p.nivel ? 'selected' : ''}>${NIVEIS[n]}</option>`).join('')}</select></div>
+      <div class="field"><label>Nível</label><select name="nivel">${opcoesNivel(p.nivel)}</select></div>
       <div class="field"><label><input type="checkbox" name="opera" ${p.opera ? 'checked' : ''}> Entra na escala (opera gravações)</label></div>
       <div class="field"><label><input type="checkbox" name="ativo" ${p.ativo ? 'checked' : ''} ${p.id === eu.id ? 'disabled' : ''}> Ativo (desmarque para tirar o acesso a este app)</label></div>
       <div class="row"><span class="grow"></span><button type="button" class="btn ghost" id="cancelar">Cancelar</button><button class="btn">Salvar</button></div>
@@ -457,6 +589,7 @@ function formPessoa(p) {
       const f = e.target;
       const corpo = { telefone: f.telefone.value, nivel: +f.nivel.value, opera: f.opera.checked };
       if (p.id !== eu.id) corpo.ativo = f.ativo.checked;
+      if (LOCAL()) { corpo.nome = f.nome.value.trim(); if (p.id !== eu.id) corpo.papel = f.papel.value; }
       if (await tentar(() => api('PATCH', `/api/usuarios/${p.id}`, corpo))) { fechar(); toast('Salvo.'); telaEquipe(); }
     };
   });
@@ -537,5 +670,6 @@ async function telaConfig() {
 (async () => {
   const erro = new URLSearchParams(location.search).get('erro');
   if (erro) toast(erro, true);
+  try { modoLogin = (await (await fetch('/api/auth/modo')).json()).modo || 'local'; } catch { /* mantém local */ }
   try { eu = await api('GET', '/api/me'); iniciar(); } catch { mostrarLogin(); }
 })();

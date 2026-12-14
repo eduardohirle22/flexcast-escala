@@ -34,7 +34,10 @@ def agora() -> datetime:
 class Usuario(Base):
     __tablename__ = "usuarios"
     id: Mapped[int] = mapped_column(primary_key=True)
-    sub: Mapped[str] = mapped_column(String(80), unique=True, index=True)  # id do usuário no Keycloak
+    sub: Mapped[str] = mapped_column(String(80), unique=True, index=True)  # Keycloak; "local:..." no login local
+    # login local (AUTH_MODO=local): o chefe define login e senha; guardamos só o hash PBKDF2
+    login: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    senha_hash: Mapped[str | None] = mapped_column(String(200), nullable=True)
     nome: Mapped[str] = mapped_column(String(120))
     email: Mapped[str] = mapped_column(String(200), default="")
     # vem das roles do Keycloak a cada login (escala:chefe / escala:operador)
@@ -142,6 +145,19 @@ class Historico(Base):
 
 def criar_tabelas():
     Base.metadata.create_all(engine)
+    _migrar()
+
+
+def _migrar():
+    """Migrações aditivas em bancos que já existiam (create_all não altera tabelas)."""
+    from sqlalchemy import inspect, text
+    colunas = {c["name"] for c in inspect(engine).get_columns("usuarios")}
+    with engine.begin() as con:
+        if "login" not in colunas:
+            con.execute(text("ALTER TABLE usuarios ADD COLUMN login VARCHAR(60)"))
+        if "senha_hash" not in colunas:
+            con.execute(text("ALTER TABLE usuarios ADD COLUMN senha_hash VARCHAR(200)"))
+        con.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_usuarios_login ON usuarios (login)"))
 
 
 @contextmanager
