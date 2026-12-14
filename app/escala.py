@@ -19,7 +19,7 @@ from sqlalchemy import select
 
 from . import ajustes
 from .db import (Agendamento, Atribuicao, DisponibilidadeSemanal, Excecao, Historico, Saida, Usuario, foto_reserva,
-                 sessao)
+                 agora, sessao)
 
 
 def _hm(d: date, hhmm: str) -> datetime:
@@ -305,6 +305,19 @@ def candidatos(sit: Situacao, ag: Agendamento, t: Turno | None = None) -> list[d
         c["chave"] = c["chave"][:1] + (a_frente,) + c["chave"][1:]
     out.sort(key=lambda c: (not c["apto"], c["chave"]))
     return out
+
+
+# última volta da divisão automática do servidor (mostrada em Configurações)
+estado_automatico = {"ultima": None, "atribuidos": 0, "sem_operador": 0, "estado": "", "erro": ""}
+
+
+def registrar_automatico(resultados: list[dict] | None = None, erro: str = ""):
+    estado_automatico["ultima"] = agora().isoformat()
+    estado_automatico["erro"] = erro
+    if resultados is not None:
+        estado_automatico["atribuidos"] = sum(len(r["atribuidos"]) for r in resultados)
+        estado_automatico["sem_operador"] = sum(len(r["sem_operador"]) for r in resultados)
+        estado_automatico["estado"] = resultados[0]["estado"] if resultados else ""
 
 
 def distribuir_dia(dia: date, usuario_id: int | None = None, refazer_sugestoes=False) -> dict:

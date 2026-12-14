@@ -59,7 +59,10 @@ Se der 502 depois de `--force-recreate` no Ubuntu 26.04: `sudo systemctl restart
 2. `https://escala-hml.broffices.com.br` pela VPN → login e senha do primeiro admin → agenda.
 3. Senha errada → "Login ou senha inválidos"; cadastrar um operador em Equipe e entrar com ele em outro navegador.
 4. Configurações → fonte do Conexa configurada e última leitura sem erro.
-5. Sair → volta para a tela de login.
+5. Configurações → **Divisão automática**: "ligada · já entra confirmada" e uma "Última divisão" recente
+   (roda a cada leitura do Conexa, `sync_intervalo_min`, padrão 10 min). Um operador cadastrado com
+   disponibilidade deve ver as gravações dos próximos dias em "Minha escala" sem ninguém confirmar.
+6. Sair → volta para a tela de login.
 
 ## 6. Produção
 
@@ -69,6 +72,20 @@ client `flexcast-escala`, `gwapi.broffices.com.br` e chave **nova**):
 ```bash
 ./deploy.sh --env-file .env.prod --expect-branch main --expect-sha <sha validado em HML>
 ```
+
+## Divisão automática
+
+O próprio container divide a escala, sem cron nem serviço extra: a cada ciclo (padrão 10 min) ele lê o
+Conexa e divide os próximos `sync_dias` dias (padrão 14) entre os operadores, pela fila de prioridade,
+disponibilidade, nível, teto de horas no dia e equilíbrio na semana. Quem já está escalado não é trocado.
+
+- `MODO_DISTRIBUICAO=automatico` no `.env` (já no `.env.example`): entra confirmada para o operador.
+  Com `sugestao`, o admin confirma cada dia na Agenda. Se o admin trocar o modo em Configurações, vale a
+  escolha dele (fica no banco).
+- Se o Conexa não responder (token/grant ainda não liberado), a divisão roda mesmo assim com as reservas
+  já salvas e as cadastradas à mão.
+- Um único worker por ambiente (o `Dockerfile` já sobe assim): o ciclo roda dentro do processo.
+- Para desligar só a leitura e a divisão automáticas (manutenção): `SYNC_DESLIGADO=1` no `.env` e novo deploy.
 
 ## Rollback
 

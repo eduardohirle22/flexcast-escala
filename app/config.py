@@ -77,6 +77,11 @@ if CONEXA_FONTE not in ("gwapi", "api"):
 
 TZ = ZoneInfo(os.environ.get("TZ_ESTUDIO", "America/Sao_Paulo"))
 SYNC_DESLIGADO = os.environ.get("SYNC_DESLIGADO", "0") == "1"
+# Modo da divisão quando o admin ainda não escolheu em Configurações:
+#   automatico = o servidor divide e já confirma · sugestao = o admin confirma cada dia
+MODO_DISTRIBUICAO = os.environ.get("MODO_DISTRIBUICAO", "sugestao").strip().lower()
+if MODO_DISTRIBUICAO not in ("sugestao", "automatico"):
+    raise SystemExit(f"MODO_DISTRIBUICAO inválido: {MODO_DISTRIBUICAO!r} (use automatico ou sugestao)")
 
 if AMBIENTE != "DEV":
     _fonte = (("GWAPI_BASE_URL", "GWAPI_CLIENT", "GWAPI_SECRET_HEX") if CONEXA_FONTE == "gwapi"

@@ -2,7 +2,7 @@
 import json
 
 from .config import (CONEXA_BASE_URL, CONEXA_FONTE, CONEXA_TOKEN, GWAPI_BASE_URL, GWAPI_CLIENT, GWAPI_OP_CLIENTE,
-                     GWAPI_OP_RESERVAS, GWAPI_SECRET_HEX)
+                     GWAPI_OP_RESERVAS, GWAPI_SECRET_HEX, MODO_DISTRIBUICAO)
 from .db import Ajuste, sessao
 
 PADROES: dict[str, str] = {
@@ -12,7 +12,9 @@ PADROES: dict[str, str] = {
     "sync_intervalo_min": "10",
     "sync_dias": "14",
     # sugestao: o app sugere e o chefe confirma · automatico: já entra confirmado
-    "modo_distribuicao": "sugestao",
+    # (padrão vem de MODO_DISTRIBUICAO no .env; no servidor da BR.Offices, automatico)
+    "modo_distribuicao": MODO_DISTRIBUICAO,
+    # o servidor divide sozinho os próximos dias a cada ciclo (mesmo se o Conexa não responder)
     "distribuir_ao_sincronizar": "1",
     # preparação da sala antes e limpeza de disco/upload depois (Figura 2 do mapeamento)
     "folga_antes_min": "30",

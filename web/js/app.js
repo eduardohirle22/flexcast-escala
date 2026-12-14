@@ -764,6 +764,7 @@ async function telaConfig() {
   const g = c.gwapi || {};
   const fonte = c.fonte || { tipo: 'gwapi', configurado: g.configurado };
   const s = c.sync || {};
+  const d = c.distribuicao || {};
   $app.innerHTML = `
     <h1>Configurações</h1>
     <div class="layout">
@@ -785,6 +786,14 @@ async function telaConfig() {
         ${s.ultimo_aviso ? `<tr><td class="muted">Aviso</td><td style="color:var(--warning-dark)">${esc(s.ultimo_aviso)}</td></tr>` : ''}
       </table>
       <p class="small muted">${fonte.tipo === 'api' ? 'O token do Conexa' : 'A chave HMAC'} fica só no servidor (variável de ambiente), nunca nesta tela. Para trocar, fale com quem administra o deploy.</p>
+      <h3>Divisão automática</h3>
+      <table>
+        <tr><td class="muted">Situação</td><td>${c.distribuir_ao_sincronizar !== '1' ? 'desligada'
+          : c.modo_distribuicao === 'automatico' ? 'ligada · já entra confirmada' : 'ligada · fica como sugestão para o admin confirmar'}</td></tr>
+        <tr><td class="muted">Última divisão</td><td>${d.ultima ? `${dataLonga(d.ultima)} ${hm(d.ultima)} · ${d.atribuidos} escalada(s), ${d.sem_operador} sem operador` : 'ainda não rodou desde que o servidor subiu'}</td></tr>
+        ${d.erro ? `<tr><td class="muted">Erro</td><td style="color:var(--error)">${esc(d.erro)}</td></tr>` : ''}
+      </table>
+      <p class="small muted">O servidor divide sozinho os próximos dias a cada leitura do Conexa, mesmo se ele não responder (usa as reservas já salvas). Quem já está escalado não é trocado.</p>
     </div>
     <form class="card" id="fc">
       <h2>Leitura das reservas</h2>

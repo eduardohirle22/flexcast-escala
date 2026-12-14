@@ -21,7 +21,9 @@ Agenda dos estúdios (puxada do Conexa) e escala dos operadores — passo 8 do M
    - **revezamento**: reserva com mais de 4 h vira turnos de tamanho parecido, com 15 min de passagem, cada um
      com seu operador, e ninguém pega dois turnos seguidos (ADR-009; Configurações → Revezamento em turnos).
 4. **Admin** confere a agenda do dia, troca quem quiser (o app mostra por que alguém não serve)
-   e confirma. Modo "automático" (Configurações) confirma direto, sem passar pelo admin.
+   e confirma. Modo "automático" confirma direto, sem passar pelo admin — é o padrão no servidor da
+   BR.Offices (`MODO_DISTRIBUICAO=automatico`): a cada leitura do Conexa o servidor divide os próximos dias
+   sozinho, com fila de prioridade, teto de horas no dia e equilíbrio na semana.
 5. **Operador** vê "Minha escala" e toca em "Estou ciente". O admin vê quem já viu e pode mandar
    lembrete pelo WhatsApp (link pronto com a mensagem).
 

@@ -26,14 +26,27 @@ log = logging.getLogger("escala")
 
 
 # ------------------------------------------------------------------ inicialização
+async def rodar_ciclo():
+    """Uma volta do servidor: lê o Conexa (se configurado) e divide os próximos dias (se ligado).
+    A divisão roda mesmo se o Conexa não responder: usa as reservas que já estão no banco."""
+    if ajustes.fonte_configurada():
+        try:
+            await conexa.sincronizar()
+        except Exception:
+            log.exception("erro ao ler o Conexa")
+    if ajustes.ler("distribuir_ao_sincronizar") == "1":
+        try:
+            escala.registrar_automatico(await asyncio.to_thread(distribuir_proximos_dias))
+        except Exception as e:
+            log.exception("erro na divisão automática")
+            escala.registrar_automatico(erro=f"{type(e).__name__}: {e}")
+
+
 async def ciclo_sincronizacao():
     await asyncio.sleep(3)
     while True:
         try:
-            if ajustes.fonte_configurada():
-                r = await conexa.sincronizar()
-                if r.get("ok") and ajustes.ler("distribuir_ao_sincronizar") == "1":
-                    await asyncio.to_thread(distribuir_proximos_dias)
+            await rodar_ciclo()
         except Exception:  # o ciclo nunca pode morrer
             log.exception("erro no ciclo de sincronização")
         await asyncio.sleep(max(2, ajustes.ler_int("sync_intervalo_min")) * 60)
@@ -743,7 +756,7 @@ async def editar_usuario(uid: int, dados: EdicaoUsuario, u: Usuario = Depends(so
 # ------------------------------------------------------------------ configurações e Conexa
 @app.get("/api/config")
 async def ver_config(u: Usuario = Depends(so_chefe)):
-    return {**ajustes.todos_publicos(), "sync": conexa.estado}
+    return {**ajustes.todos_publicos(), "sync": conexa.estado, "distribuicao": escala.estado_automatico}
 
 
 @app.put("/api/config")
@@ -802,6 +815,7 @@ async def sincronizar_agora(u: Usuario = Depends(so_chefe)):
     r = await conexa.sincronizar()
     if r.get("ok") and ajustes.ler("distribuir_ao_sincronizar") == "1":
         dist = await asyncio.to_thread(distribuir_proximos_dias, u.id)
+        escala.registrar_automatico(dist)
         r["atribuidos"] = sum(len(d["atribuidos"]) for d in dist)
         r["sem_operador"] = sum(len(d["sem_operador"]) for d in dist)
     return r
