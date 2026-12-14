@@ -19,6 +19,9 @@ PADROES: dict[str, str] = {
     "folga_depois_min": "30",
     # palavra no "TIPO:" das observações do Conexa → nível mínimo do operador
     "niveis_por_tipo": json.dumps({"live": 2, "transmiss": 2, "vertical": 2, "externa": 3}),
+    # palavras na descrição da reserva que dispensam operador (vírgula separa; sem diferença de acento/caixa)
+    "palavras_so_espaco": "somente o espaço,só o espaço,sem operador",
+    "palavras_bloqueio": "ausência da equipe",
 }
 
 

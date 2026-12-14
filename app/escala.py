@@ -136,6 +136,13 @@ def agendamentos_do_periodo(s, de: datetime, ate: datetime, incluir_cancelados=F
     return s.scalars(q.order_by(Agendamento.inicio, Agendamento.sala_nome)).all()
 
 
+def necessarios(ag: Agendamento) -> int:
+    """Quantos operadores a gravação pede: zero para 'só espaço' e bloqueio, salvo se o chefe forçou."""
+    if ag.sem_operador_motivo and not ag.forcar_operador:
+        return 0
+    return ag.operadores_necessarios
+
+
 def candidatos(sit: Situacao, ag: Agendamento) -> list[dict]:
     """Todos os operadores com a indicação de aptidão e a ordem de preferência."""
     out = []
@@ -164,10 +171,10 @@ def distribuir_dia(dia: date, usuario_id: int | None = None, refazer_sugestoes=F
             s.flush()
         sit = montar_situacao(s, dia)
         # mais difíceis primeiro (menos gente apta), depois pela hora
-        pendentes = [ag for ag in ags if len(ag.atribuicoes) < ag.operadores_necessarios]
+        pendentes = [ag for ag in ags if len(ag.atribuicoes) < necessarios(ag)]
         pendentes.sort(key=lambda ag: (-ag.nivel_exigido, ag.inicio))
         for ag in pendentes:
-            faltam = ag.operadores_necessarios - len(ag.atribuicoes)
+            faltam = necessarios(ag) - len(ag.atribuicoes)
             ja = {at.operador_id for at in ag.atribuicoes}
             for c in candidatos(sit, ag):
                 if faltam == 0:

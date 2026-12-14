@@ -91,7 +91,8 @@ def _agendamento(ag: Agendamento, sit: escala.Situacao | None = None, s=None) ->
         "fim": ag.fim.isoformat(), "status_conexa": ag.status_conexa, "cancelado": ag.cancelado,
         "tipo": ag.tipo, "pessoas": ag.pessoas, "observacoes": ag.observacoes,
         "nivel_exigido": ag.nivel_exigido, "operadores_necessarios": ag.operadores_necessarios,
-        "nota_chefe": ag.nota_chefe,
+        "nota_chefe": ag.nota_chefe, "sem_operador_motivo": ag.sem_operador_motivo or "",
+        "forcar_operador": bool(ag.forcar_operador), "necessarios": escala.necessarios(ag),
         "atribuicoes": [{"id": at.id, "operador_id": at.operador_id, "operador": at.operador.nome,
                          "telefone": at.operador.telefone, "estado": at.estado, "origem": at.origem,
                          "ciente": at.ciente_em.isoformat() if at.ciente_em else None}
@@ -270,6 +271,7 @@ class EdicaoAgendamento(BaseModel):
     nivel_exigido: int | None = Field(None, ge=1, le=3)
     operadores_necessarios: int | None = Field(None, ge=1, le=4)
     nota_chefe: str | None = None
+    forcar_operador: bool | None = None  # "precisa de operador" numa reserva só espaço/bloqueio
     # só para os lançados à mão
     sala: str | None = None
     cliente: str | None = None
@@ -307,6 +309,8 @@ async def editar_agendamento(ag_id: int, dados: EdicaoAgendamento, u: Usuario = 
             ag.operadores_necessarios = dados.operadores_necessarios
         if dados.nota_chefe is not None:
             ag.nota_chefe = dados.nota_chefe
+        if dados.forcar_operador is not None:
+            ag.forcar_operador = dados.forcar_operador
         manuais = {"sala": "sala_nome", "cliente": "cliente_nome", "inicio": "inicio", "fim": "fim",
                    "tipo": "tipo", "cancelado": "cancelado"}
         for campo, col in manuais.items():

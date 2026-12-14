@@ -32,6 +32,20 @@ _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(\.[\w-]+)+")
 _FONE = re.compile(r"(?<!\d)(\+?55\s?)?\(?\d{2}\)?\s?9?\d{4}[-\s]?\d{4}(?!\d)")
 
 
+def _sem_acento(texto: str) -> str:
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFD", texto or "") if not unicodedata.combining(c)).lower()
+
+
+def classificar_sem_operador(notes: str) -> str:
+    """'espaco' (só aluguel da sala), 'bloqueio' (ausência da equipe) ou '' (gravação com operador)."""
+    texto = _sem_acento(notes)
+    for motivo, chave in (("bloqueio", "palavras_bloqueio"), ("espaco", "palavras_so_espaco")):
+        if any(p and p in texto for p in (_sem_acento(x).strip() for x in ajustes.ler(chave).split(","))):
+            return motivo
+    return ""
+
+
 def mascarar(texto: str) -> str:
     return _FONE.sub("[telefone]", _EMAIL.sub("[e-mail]", texto or ""))
 
@@ -161,7 +175,8 @@ def _gravar(reservas: list[dict], nomes: dict[int, str], de: datetime, ate: date
                 cliente_nome=(r.get("customerName") or nomes.get(int(r.get("customerId") or 0), "")).strip(),
                 inicio=_local(r["startTime"]), fim=_local(r["finalTime"]),
                 status_conexa=r.get("status") or "", cancelado=cancel, observacoes=mascarar(notes),
-                tipo=extra.get("tipo", ""), pessoas=extra.get("pessoas", ""))
+                tipo=extra.get("tipo", ""), pessoas=extra.get("pessoas", ""),
+                sem_operador_motivo=classificar_sem_operador(notes))
             a = s.scalar(select(Agendamento).where(Agendamento.conexa_id == cid))
             if not a:
                 a = Agendamento(origem="conexa", conexa_id=cid, **campos)

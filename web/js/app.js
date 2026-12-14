@@ -161,7 +161,7 @@ async function telaAgenda() {
   const d = await tentar(() => api('GET', `/api/agenda?data=${diaAgenda}`));
   if (!d) return;
   const ativos = d.agendamentos.filter(a => !a.cancelado);
-  const semOp = ativos.filter(a => a.atribuicoes.length < a.operadores_necessarios).length;
+  const semOp = ativos.filter(a => a.atribuicoes.length < a.necessarios).length;
   const sugeridas = ativos.reduce((n, a) => n + a.atribuicoes.filter(t => t.estado === 'sugerida').length, 0);
   const s = d.sync || {};
   $app.innerHTML = `
@@ -229,10 +229,13 @@ async function telaAgenda() {
   ligarCards(d.agendamentos);
 }
 
+const MOTIVO_SEM_OP = { espaco: 'Só espaço · sem operador', bloqueio: 'Bloqueio · ausência da equipe' };
+
 function cardAgendamento(a) {
-  const falta = !a.cancelado && a.atribuicoes.length < a.operadores_necessarios;
+  const semOp = !a.cancelado && a.sem_operador_motivo && !a.forcar_operador;
+  const falta = !a.cancelado && a.atribuicoes.length < a.necessarios;
   const sug = a.atribuicoes.some(t => t.estado === 'sugerida');
-  const cls = a.cancelado ? 'cancel' : falta ? 'falta' : sug ? 'sug' : 'ok';
+  const cls = a.cancelado ? 'cancel' : semOp ? 'semop' : falta ? 'falta' : sug ? 'sug' : 'ok';
   const slots = [];
   for (let i = 0; i < Math.max(a.operadores_necessarios, a.atribuicoes.length); i++) slots.push(a.atribuicoes[i] || null);
   const opcoes = sel => `<option value="">— sem operador —</option>` + (a.candidatos || []).map(c =>
@@ -245,6 +248,7 @@ function cardAgendamento(a) {
       <span class="cliente grow">${esc(a.cliente || '(cliente não informado)')}</span>
     </div>
     <div class="chips">
+      ${semOp ? `<span class="chip semop">${MOTIVO_SEM_OP[a.sem_operador_motivo] || 'Sem operador'}</span>` : ''}
       ${a.cancelado ? `<span class="chip r">Cancelada${a.status_conexa === 'removida' ? ' (removida do Conexa)' : ''}</span>` : ''}
       ${a.tipo ? `<span class="chip">${esc(a.tipo)}</span>` : ''}
       ${a.pessoas ? `<span class="chip">Pessoas: ${esc(a.pessoas)}</span>` : ''}
@@ -253,7 +257,9 @@ function cardAgendamento(a) {
       ${falta ? '<span class="chip y">falta operador</span>' : ''}
       ${sug ? '<span class="chip">sugestão — confirmar</span>' : ''}
     </div>
-    ${a.cancelado ? '' : `
+    ${semOp ? `<div class="row"><span class="small muted">A descrição da reserva dispensa operador.</span>
+      <button class="btn ghost sm" data-forcar="1">Precisa de operador</button></div>` : ''}
+    ${a.cancelado || semOp ? '' : `
     <div class="ops">
       ${slots.map((t, i) => `
         <div class="op">
@@ -300,6 +306,9 @@ function ligarCards(lista) {
       enviar('confirmada');
     });
     card.querySelector('[data-acao=confirmar]')?.addEventListener('click', () => enviar('confirmada'));
+    card.querySelector('[data-forcar]')?.addEventListener('click', async () => {
+      if (await tentar(() => api('PATCH', `/api/agendamentos/${a.id}`, { forcar_operador: true }))) telaAgenda();
+    });
     card.querySelector('[data-acao=apagar]')?.addEventListener('click', async () => {
       if (!confirm('Apagar esta gravação lançada à mão?')) return;
       if (await tentar(() => api('DELETE', `/api/agendamentos/${a.id}`))) telaAgenda();

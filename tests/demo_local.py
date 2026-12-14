@@ -16,7 +16,7 @@ RAIZ = Path(__file__).resolve().parent.parent
 DEMO_CHEFE_LOGIN, DEMO_CHEFE_SENHA = "chefe", "demo-chefe-2026"
 os.environ.update(
     AUTH_MODO=os.environ.get("DEMO_AUTH", "local"), ADMIN_LOGIN=DEMO_CHEFE_LOGIN, ADMIN_SENHA=DEMO_CHEFE_SENHA,
-    ADMIN_NOME="Chefe Demonstração", ENVIRONMENT="DEV", ESCALA_DATA_DIR=str(RAIZ / "data-demo"), APP_URL="http://localhost:8030",
+    ADMIN_NOME="Chefe Demonstração", ENVIRONMENT="DEV", SYNC_DESLIGADO="1", ESCALA_DATA_DIR=str(RAIZ / "data-demo"), APP_URL="http://localhost:8030",
     OIDC_ISSUER="http://127.0.0.1:8021/realms/brconnecta", OIDC_CLIENT_ID="flexcast-escala",
     OIDC_CLIENT_SECRET="segredo-teste", GWAPI_BASE_URL="http://127.0.0.1:8020", GWAPI_CLIENT="flexcast-escala",
     GWAPI_SECRET_HEX="a3f5" * 16)
@@ -32,6 +32,13 @@ import mock_keycloak  # noqa: E402
 def rodar(app, porta):
     uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=porta, log_level="warning")).run()
 
+
+# Reservas reais: se existir data-demo/conexa-real.json (lido do Conexa, fora do git), o gwapi simulado usa ele.
+REAIS = RAIZ / "data-demo" / "conexa-real.json"
+if REAIS.exists():
+    import json
+    mock_gwapi.dados["reservas"] = json.loads(REAIS.read_text(encoding="utf-8"))
+    print(f"Usando {len(mock_gwapi.dados['reservas'])} reservas reais de {REAIS.name}", flush=True)
 
 threading.Thread(target=rodar, args=(mock_keycloak.app, 8021), daemon=True).start()
 threading.Thread(target=rodar, args=(mock_gwapi.app, 8020), daemon=True).start()

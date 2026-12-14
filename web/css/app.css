@@ -176,3 +176,5 @@ td.acoes, td.mono { white-space: nowrap; }
   .semana .dia { grid-template-columns: 64px 1fr; }
   .semana input[type=time] { width: 100px; }
 }
+.card.semop { border-left-color: var(--border); opacity: .85; }
+.chip.semop { border-color: var(--gray, #8a8a8a); color: var(--gray, #c8c8c8); }

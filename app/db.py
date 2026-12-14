@@ -90,6 +90,9 @@ class Agendamento(Base):
     nivel_exigido: Mapped[int] = mapped_column(Integer, default=1)
     nivel_manual: Mapped[bool] = mapped_column(Boolean, default=False)  # chefe fixou o nível
     operadores_necessarios: Mapped[int] = mapped_column(Integer, default=1)
+    # "" = gravação normal · "espaco" = só aluguel da sala · "bloqueio" = ausência da equipe (sem operador)
+    sem_operador_motivo: Mapped[str] = mapped_column(String(20), default="")
+    forcar_operador: Mapped[bool] = mapped_column(Boolean, default=False)  # chefe anulou o "sem operador"
     nota_chefe: Mapped[str] = mapped_column(Text, default="")
     atualizado_em: Mapped[datetime] = mapped_column(DateTime, default=agora, onupdate=agora)
 
@@ -152,7 +155,12 @@ def _migrar():
     """Migrações aditivas em bancos que já existiam (create_all não altera tabelas)."""
     from sqlalchemy import inspect, text
     colunas = {c["name"] for c in inspect(engine).get_columns("usuarios")}
+    col_ag = {c["name"] for c in inspect(engine).get_columns("agendamentos")}
     with engine.begin() as con:
+        if "sem_operador_motivo" not in col_ag:
+            con.execute(text("ALTER TABLE agendamentos ADD COLUMN sem_operador_motivo VARCHAR(20) DEFAULT ''"))
+        if "forcar_operador" not in col_ag:
+            con.execute(text("ALTER TABLE agendamentos ADD COLUMN forcar_operador BOOLEAN DEFAULT FALSE"))
         if "login" not in colunas:
             con.execute(text("ALTER TABLE usuarios ADD COLUMN login VARCHAR(60)"))
         if "senha_hash" not in colunas:

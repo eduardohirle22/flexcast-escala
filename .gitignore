@@ -9,3 +9,4 @@ data-demo/
 !.env.example
 *.key
 *.pem
+.superpowers/
