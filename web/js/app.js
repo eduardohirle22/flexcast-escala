@@ -138,7 +138,7 @@ function formMinhaSenha() {
 
 function rotas() {
   const r = [['minha', 'Minha escala'], ['disponibilidade', 'Disponibilidade']];
-  if (eu.papel === 'chefe') r.unshift(['agenda', 'Agenda']), r.push(['equipe', 'Equipe'], ['config', 'Configurações']);
+  if (eu.papel === 'chefe') r.unshift(['agenda', 'Agenda'], ['escalas', 'Escala da equipe']), r.push(['equipe', 'Equipe'], ['config', 'Configurações']);
   return r;
 }
 
@@ -161,8 +161,10 @@ function navegar() {
   const lista = rotas();
   let atual = (location.hash.match(/^#\/(\w+)/) || [])[1];
   if (!lista.some(([k]) => k === atual)) atual = lista[0][0];
-  document.getElementById('tabs').innerHTML = lista.map(([k, n]) => `<a href="#/${k}" class="${k === atual ? 'on' : ''}">${n}</a>`).join('');
-  ({ agenda: telaAgenda, minha: telaMinha, disponibilidade: telaDisponibilidade, equipe: telaEquipe, config: telaConfig })[atual]();
+  const curto = { agenda: 'Agenda', escalas: 'Escalas', minha: 'Minha', disponibilidade: 'Horários', equipe: 'Equipe', config: 'Ajustes' };
+  document.getElementById('tabs').innerHTML = lista.map(([k, n]) =>
+    `<a href="#/${k}" class="${k === atual ? 'on' : ''}" title="${n}"><span class="l">${n}</span><span class="c">${curto[k] || n}</span></a>`).join('');
+  ({ agenda: telaAgenda, escalas: telaEscalas, minha: telaMinha, disponibilidade: telaDisponibilidade, equipe: telaEquipe, config: telaConfig })[atual]();
 }
 window.addEventListener('hashchange', navegar);
 
@@ -242,6 +244,78 @@ async function telaAgenda() {
     telaAgenda();
   };
   ligarCards(d.agendamentos);
+}
+
+// ------------------------------------------------------------------ escala da equipe (admin)
+let escInicio = hojeISO(), escDias = 7, escPessoa = '';
+const horas = min => { const h = Math.floor(min / 60), m = min % 60; return m ? `${h}h${String(m).padStart(2, '0')}` : `${h}h`; };
+const diaCurto = iso => new Date(iso.slice(0, 10) + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' }).replace('.', '');
+
+async function telaEscalas() {
+  $app.innerHTML = '<p class="muted">Carregando…</p>';
+  const q = `inicio=${escInicio}&dias=${escDias}` + (escPessoa ? `&pessoa=${escPessoa}` : '');
+  const [d, todos] = await Promise.all([tentar(() => api('GET', `/api/escala-equipe?${q}`)),
+    escPessoa ? tentar(() => api('GET', `/api/escala-equipe?inicio=${escInicio}&dias=1`)) : null]);
+  if (!d) return;
+  const lista = (todos || d).pessoas;
+  const fim = somaDias(escInicio, escDias - 1);
+  const maxMin = Math.max(60, ...d.pessoas.map(p => p.minutos));
+  const linha = i => `<tr class="${i.cancelado ? 'cancelada' : ''}">
+      <td class="quando"><b>${esc(diaCurto(i.inicio))}</b></td>
+      <td class="mono">${hm(i.inicio)}–${hm(i.fim)}${i.total_turnos > 1 ? `<span class="muted"> · turno ${i.turno}/${i.total_turnos}</span>` : ''}</td>
+      <td>${esc(i.sala || '—')}</td>
+      <td class="cli">${esc(i.cliente || '—')}</td>
+      <td>${i.cancelado ? '<span class="chip r">cancelada</span>'
+        : i.estado !== 'confirmada' ? '<span class="chip">sugerida</span>'
+        : i.aviso ? '<span class="chip y">mudou · aguardando ciente</span>'
+        : i.ciente ? '<span class="chip g">ciente</span>' : '<span class="chip">aguardando ciente</span>'}</td>
+    </tr>`;
+  $app.innerHTML = `
+    <div class="toolbar">
+      <h1>Escala da equipe</h1><span class="sp"></span>
+      <button class="btn ghost" data-mover="-1" title="Período anterior">◀</button>
+      <input type="date" id="esc-ini" value="${escInicio}">
+      <button class="btn ghost" data-mover="1" title="Próximo período">▶</button>
+      <select id="esc-dias">${[[1, 'Um dia'], [7, '7 dias'], [14, '14 dias'], [31, '31 dias']].map(([n, r]) =>
+        `<option value="${n}" ${n === escDias ? 'selected' : ''}>${r}</option>`).join('')}</select>
+      <select id="esc-pessoa"><option value="">Todas as pessoas</option>${lista.map(p =>
+        `<option value="${p.id}" ${String(p.id) === String(escPessoa) ? 'selected' : ''}>${esc(p.nome)}</option>`).join('')}</select>
+    </div>
+    <p class="sync">${esc(dataLonga(escInicio))}${escDias > 1 ? ' até ' + esc(dataLonga(fim)).toLowerCase() : ''} · horas confirmadas, sem contar preparação</p>
+    ${d.sem_operador.length ? `<div class="card falta painel">
+      <h2>Sem operador <span class="chip y">${d.sem_operador.length}</span></h2>
+      <div class="tablewrap"><table><tbody>${d.sem_operador.map(x => `<tr>
+        <td class="quando"><b>${esc(diaCurto(x.inicio))}</b></td><td class="mono">${hm(x.inicio)}–${hm(x.fim)}</td>
+        <td>${esc(x.sala || '—')}</td><td class="cli">${esc(x.cliente || '—')}</td>
+        <td>${x.total_turnos > 1 ? `<span class="chip y">turno ${x.turnos_faltando.join(', ')}</span>` : ''}
+          <a class="btn ghost sm" href="#/agenda?data=${x.inicio.slice(0, 10)}">Abrir na agenda</a></td></tr>`).join('')}
+      </tbody></table></div></div>` : ''}
+    <div class="resumo-equipe">${d.pessoas.map(p => `
+      <a class="resumo-pessoa" href="#pessoa-${p.id}">
+        <span class="avatar sm">${esc(iniciais(p.nome))}</span>
+        <span class="rp-nome">${esc(p.nome)}${p.papel === 'chefe' ? ' <span class="chip">admin</span>' : ''}</span>
+        <span class="rp-num">${horas(p.minutos)}</span>
+        <span class="rp-sub">${p.itens.filter(i => !i.cancelado).length} gravação(ões)</span>
+        <span class="bar"><i style="width:${Math.round(100 * p.minutos / maxMin)}%"></i></span>
+      </a>`).join('')}</div>
+    ${d.pessoas.map(p => `
+      <section class="card painel" id="pessoa-${p.id}">
+        <div class="painel-top"><span class="avatar sm">${esc(iniciais(p.nome))}</span>
+          <h2>${esc(p.nome)}</h2><span class="muted small">Nível ${p.nivel}${p.papel === 'chefe' ? ' · admin' : ''}</span>
+          <span class="sp"></span><b class="rp-num">${horas(p.minutos)}</b></div>
+        ${p.itens.length ? `<div class="tablewrap"><table>
+          <thead><tr><th>Dia</th><th>Horário</th><th>Estúdio</th><th>Cliente</th><th>Situação</th></tr></thead>
+          <tbody>${p.itens.map(linha).join('')}</tbody></table></div>`
+        : '<p class="vazio-linha">Nenhuma gravação no período.</p>'}
+      </section>`).join('')}`;
+  const ir = () => telaEscalas();
+  $app.querySelectorAll('[data-mover]').forEach(b => b.onclick = () => { escInicio = somaDias(escInicio, escDias * +b.dataset.mover); ir(); });
+  $app.querySelector('#esc-ini').onchange = e => { if (e.target.value) { escInicio = e.target.value; ir(); } };
+  $app.querySelector('#esc-dias').onchange = e => { escDias = +e.target.value; ir(); };
+  $app.querySelector('#esc-pessoa').onchange = e => { escPessoa = e.target.value; ir(); };
+  $app.querySelectorAll('.resumo-pessoa').forEach(a => a.onclick = ev => {
+    ev.preventDefault(); document.getElementById(a.getAttribute('href').slice(1)).scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
 }
 
 const MOTIVO_SEM_OP = { espaco: 'Só espaço · sem operador', bloqueio: 'Bloqueio · ausência da equipe' };

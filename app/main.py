@@ -288,6 +288,55 @@ async def minha_escala(dias: int = 14, u: Usuario = Depends(usuario_atual)):
                                                    "criado_em": x.criado_em.isoformat()} for x in saidas]}
 
 
+@app.get("/api/escala-equipe")
+async def escala_equipe(inicio: str | None = None, dias: int = 7, pessoa: int | None = None,
+                        u: Usuario = Depends(so_chefe)):
+    """Gravações de cada pessoa no período (por turno), com as horas confirmadas, e o que está sem operador."""
+    try:
+        dia = date.fromisoformat(inicio) if inicio else agora().date()
+    except ValueError:
+        raise HTTPException(400, "Data inválida.")
+    if not 1 <= dias <= 62:
+        raise HTTPException(400, "Escolha um período de 1 a 62 dias.")
+    ini = datetime.combine(dia, datetime.min.time())
+    with sessao() as s:
+        ags = escala.agendamentos_do_periodo(s, ini, ini + timedelta(days=dias), incluir_cancelados=True)
+        por_pessoa: dict[int, list[dict]] = {}
+        minutos: dict[int, int] = {}
+        sem_operador = []
+        for ag in ags:
+            ts = {t.indice: t for t in escala.turnos(ag)}
+            base = {"agendamento_id": ag.id, "conexa_id": ag.conexa_id, "sala": ag.sala_nome,
+                    "cliente": ag.cliente_nome, "cancelado": ag.cancelado}
+            for at in ag.atribuicoes:
+                t = ts.get(at.turno or 1)
+                if not t:
+                    continue
+                at_d = _atribuicao(at)
+                por_pessoa.setdefault(at.operador_id, []).append({
+                    **base, "inicio": t.inicio.isoformat(), "fim": t.fim.isoformat(), "turno": t.indice,
+                    "total_turnos": t.total, "estado": at.estado, "ciente": at_d["ciente"], "aviso": at_d["aviso"]})
+                if at.estado == "confirmada" and not ag.cancelado:
+                    minutos[at.operador_id] = minutos.get(at.operador_id, 0) + int(
+                        (t.fim - t.inicio).total_seconds() // 60)
+            if not ag.cancelado:
+                nec = escala.necessarios(ag)
+                faltam = [t.indice for t in ts.values()
+                          if sum(1 for at in ag.atribuicoes if (at.turno or 1) == t.indice) < nec]
+                if faltam:
+                    sem_operador.append({**base, "inicio": ag.inicio.isoformat(), "fim": ag.fim.isoformat(),
+                                         "turnos_faltando": faltam, "total_turnos": len(ts)})
+        q = select(Usuario).where(Usuario.ativo.is_(True))
+        pessoas = [p for p in s.scalars(q).all() if p.opera or p.id in por_pessoa]
+        if pessoa is not None:
+            pessoas = [p for p in pessoas if p.id == pessoa]
+        pessoas.sort(key=lambda p: (p.papel == "chefe", p.prioridade, p.nome))
+        return {"inicio": dia.isoformat(), "dias": dias,
+                "pessoas": [{"id": p.id, "nome": p.nome, "papel": p.papel, "nivel": p.nivel,
+                             "minutos": minutos.get(p.id, 0), "itens": por_pessoa.get(p.id, [])} for p in pessoas],
+                "sem_operador": sem_operador if pessoa is None else []}
+
+
 @app.post("/api/minha-escala/saidas/{saida_id}/visto")
 async def saida_vista(saida_id: int, u: Usuario = Depends(usuario_atual)):
     with sessao() as s:
