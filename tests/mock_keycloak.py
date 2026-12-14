@@ -60,13 +60,28 @@ async def autorizar(request: Request, login_hint: str = ""):
     itens = "".join(f'<button name="u" value="{k}">{html.escape(v["name"])} — {", ".join(v["roles"])}</button><br>'
                     for k, v in USUARIOS.items())
     ocultos = "".join(f'<input type="hidden" name="{html.escape(k)}" value="{html.escape(v)}">' for k, v in q.items())
-    return HTMLResponse(f"<h2>Keycloak simulado — brconnecta</h2><form method=post>{ocultos}{itens}</form>")
+    novo = ('<hr><h3>Pessoa nova (simula alguém colocado no grupo do Keycloak)</h3>'
+            '<p>Nome <input name="novo_nome"> E-mail <input name="novo_email" type="email"> '
+            '<select name="novo_papel"><option value="escala:operador">operador</option>'
+            '<option value="escala:chefe">chefe</option></select> '
+            '<button name="u" value="__novo__">Entrar como pessoa nova</button></p>')
+    return HTMLResponse(f'<meta charset="utf-8"><h2>Keycloak simulado — brconnecta</h2>'
+                        f'<form method=post>{ocultos}{itens}{novo}</form>')
 
 
 @app.post(P + "/protocol/openid-connect/auth")
 async def autorizar_post(request: Request):
     f = dict(await request.form())
     u = f.pop("u")
+    nome, email, papel = (f.pop(k, "").strip() for k in ("novo_nome", "novo_email", "novo_papel"))
+    if u == "__novo__":
+        if not nome:
+            return HTMLResponse("Informe o nome.", status_code=400)
+        u = "u-" + secrets.token_hex(4)
+        USUARIOS[u] = {"sub": u, "name": nome, "email": email or f"{u}@teste.local",
+                       "roles": [papel if papel in ("escala:operador", "escala:chefe") else "escala:operador"]}
+    if u not in USUARIOS:
+        return HTMLResponse("Usuário desconhecido.", status_code=400)
     return _emitir_codigo(f, u)
 
 
