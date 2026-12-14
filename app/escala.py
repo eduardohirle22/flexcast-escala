@@ -107,7 +107,14 @@ def turno_de(ag: Agendamento, indice: int) -> Turno | None:
 
 
 def podar_turnos(s, ag: Agendamento, usuario_id: int | None = None) -> int:
-    """Remove atribuições de turnos que deixaram de existir (reserva encurtou ou o limite mudou)."""
+    """Remove atribuições que não valem mais: turno que deixou de existir (reserva encurtou ou o limite mudou)
+    ou reserva que passou a não precisar de operador ("só espaço", bloqueio)."""
+    if necessarios(ag) == 0 and ag.atribuicoes:
+        nomes = ", ".join(at.operador.nome for at in ag.atribuicoes)
+        ag.atribuicoes.clear()
+        s.add(Historico(usuario_id=usuario_id, texto=(
+            f"{ag.sala_nome} {ag.inicio:%d/%m %H:%M} não precisa mais de operador; saiu: {nomes}")))
+        return 1
     total = len(turnos(ag))
     sobra = [at for at in ag.atribuicoes if (at.turno or 1) > total]
     for at in sobra:

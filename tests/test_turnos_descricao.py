@@ -250,3 +250,86 @@ def test_tela_atualizada_depois_do_deploy(chefe):
     # sem isto o navegador guarda o app.js antigo por estimativa e o operador fica com a tela velha
     r = chefe.get("/static/js/app.js")
     assert r.status_code == 200 and "no-cache" in r.headers.get("cache-control", "")
+
+
+# ------------------------------------------------------------------ correções da revisão final
+QUI = date(2027, 3, 4)  # quinta
+
+
+def _gravacao_manual(chefe, ini="08:00", fim="18:00", dia=QUI):
+    r = chefe.post("/api/agendamentos", json={"sala": "Sala Manual", "cliente": "Teste", "tipo": "Gravação",
+                                               "inicio": f"{dia}T{ini}:00", "fim": f"{dia}T{fim}:00"})
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
+def test_editar_horario_tira_quem_ficou_sem_turno(chefe):
+    caio = entrar("caio")
+    aid = _gravacao_manual(chefe)
+    chefe.put(f"/api/agendamentos/{aid}/operadores", json={"operador_ids": [ids()["Caio"]], "turno": 3})
+    r = chefe.patch(f"/api/agendamentos/{aid}", json={"fim": f"{QUI}T11:00:00"}).json()
+    assert r["atribuicoes"] == [] and len(r["turnos"]) == 1
+    assert all(x["id"] != aid for x in caio.get("/api/minha-escala?dias=1000").json()["agendamentos"])
+    hist = " ".join(h["texto"] for h in chefe.get("/api/historico").json())
+    assert "Caio saiu do turno 3" in hist
+
+
+def test_mudar_limite_tira_quem_ficou_sem_turno(chefe):
+    aid = _gravacao_manual(chefe, dia=date(2027, 3, 5))
+    chefe.put(f"/api/agendamentos/{aid}/operadores", json={"operador_ids": [ids()["Caio"]], "turno": 2})
+    chefe.put("/api/config", json={"turno_max_horas": "0"})
+    try:
+        with sessao() as s:
+            assert s.get(Agendamento, aid).atribuicoes == []
+    finally:
+        chefe.put("/api/config", json={"turno_max_horas": "4"})
+
+
+def test_reserva_que_vira_so_espaco_perde_o_operador(chefe):
+    gravar(reserva(90030, 2140, "10:00", "12:00", "TIPO: Live", dia=QUI))
+    a = ag(90030)
+    chefe.put(f"/api/agendamentos/{a.id}/operadores", json={"operador_ids": [ids()["Caio"]]})
+    assert n_atribuicoes(90030) == 1
+    gravar(reserva(90030, 2140, "10:00", "12:00", "SOMENTE O ESPAÇO", dia=QUI))
+    assert n_atribuicoes(90030) == 0
+    assert "não precisa mais de operador" in " ".join(h["texto"] for h in chefe.get("/api/historico").json())
+
+
+def test_palavras_so_valem_inteiras():
+    assert conexa.classificar_sem_operador("BRIEFING: para isso o espaço deve estar montado") == ""
+    assert conexa.classificar_sem_operador("Cliente pediu: não deixar sem operador") == ""
+    assert conexa.classificar_sem_operador("Reserva: apenas o espaço.") == "espaco"
+
+
+def test_falta_operador_conta_por_turno(chefe):
+    aid = _gravacao_manual(chefe, dia=date(2027, 3, 8))
+    chefe.put(f"/api/agendamentos/{aid}/operadores", json={"operador_ids": [ids()["Ana"]], "turno": 1})
+    a = next(x for x in chefe.get("/api/agenda?data=2027-03-08").json()["agendamentos"] if x["id"] == aid)
+    assert a["falta_operador"] is True  # turnos 2 e 3 vazios
+    chefe.put(f"/api/agendamentos/{aid}/operadores", json={"operador_ids": [ids()["Caio"]], "turno": 2})
+    chefe.put(f"/api/agendamentos/{aid}/operadores", json={"operador_ids": [ids()["Ana"]], "turno": 3})
+    a = next(x for x in chefe.get("/api/agenda?data=2027-03-08").json()["agendamentos"] if x["id"] == aid)
+    assert a["falta_operador"] is False
+
+
+def test_contatos_nao_vao_para_o_log_de_erro_do_banco():
+    from app.db import engine
+    assert engine.hide_parameters is True
+    gravar(reserva(90031, 2138, "10:00", "11:00", "TIPO: " + "x" * 300 + "\nPESSOAS: " + "9" * 300, dia=QUI))
+    a = ag(90031)
+    assert len(a.tipo) <= 80 and len(a.pessoas) <= 120  # tamanhos das colunas
+
+
+def test_ciente_vale_para_todos_os_turnos_da_pessoa(chefe):
+    caio = entrar("caio")
+    aid = _gravacao_manual(chefe, dia=date(2027, 3, 9))
+    for t in (1, 3):
+        chefe.put(f"/api/agendamentos/{aid}/operadores", json={"operador_ids": [ids()["Caio"]], "turno": t})
+    assert caio.post("/api/minha-escala/ciente", json={"agendamento_id": aid}).status_code == 200
+    with sessao() as s:
+        assert all(at.ciente_em for at in s.get(Agendamento, aid).atribuicoes)
+
+
+def test_turno_curto_demais_e_recusado(chefe):
+    assert chefe.put("/api/config", json={"turno_max_horas": "0.5"}).status_code == 400
+    assert chefe.put("/api/config", json={"turno_max_horas": "4", "turno_passagem_min": "120"}).status_code == 400

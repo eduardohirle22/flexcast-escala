@@ -40,7 +40,9 @@ def classificar_sem_operador(notes: str) -> str:
     """'espaco' (só aluguel da sala), 'bloqueio' (ausência da equipe) ou '' (gravação com operador)."""
     texto = _sem_acento(notes)
     for motivo, chave in (("bloqueio", "palavras_bloqueio"), ("espaco", "palavras_so_espaco")):
-        if any(p and p in texto for p in (_sem_acento(x).strip() for x in ajustes.ler(chave).split(","))):
+        palavras = (_sem_acento(x).strip() for x in ajustes.ler(chave).split(","))
+        # palavra inteira: "isso o espaço" não é "só o espaço"
+        if any(p and re.search(rf"(?<!\w){re.escape(p)}(?!\w)", texto) for p in palavras):
             return motivo
     return ""
 
@@ -186,7 +188,7 @@ def _gravar(reservas: list[dict], nomes: dict[int, str], de: datetime, ate: date
                 inicio=_local(r["startTime"]), fim=_local(r["finalTime"]),
                 status_conexa=r.get("status") or "", cancelado=cancel, observacoes=notes,
                 visitantes=(r.get("visitantes") or "")[:2000],
-                tipo=extra.get("tipo", ""), pessoas=extra.get("pessoas", ""),
+                tipo=extra.get("tipo", "")[:80], pessoas=extra.get("pessoas", "")[:120],  # tamanhos das colunas
                 sem_operador_motivo=classificar_sem_operador(notes))
             a = s.scalar(select(Agendamento).where(Agendamento.conexa_id == cid))
             if not a:
@@ -208,9 +210,8 @@ def _gravar(reservas: list[dict], nomes: dict[int, str], de: datetime, ate: date
                 campos.pop("cliente_nome")
             for k, v in campos.items():
                 setattr(a, k, v)
-            if mudou_horario:
-                from .escala import podar_turnos
-                podar_turnos(s, a)
+            from .escala import podar_turnos
+            podar_turnos(s, a)  # horário mudou ou virou "só espaço": tira quem não vale mais
             if not a.nivel_manual:
                 a.nivel_exigido = nivel_para_tipo(a.tipo, a.sala_nome)
         if marcar_sumidas:

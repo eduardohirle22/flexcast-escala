@@ -176,7 +176,7 @@ async function telaAgenda() {
   const d = await tentar(() => api('GET', `/api/agenda?data=${diaAgenda}`));
   if (!d) return;
   const ativos = d.agendamentos.filter(a => !a.cancelado);
-  const semOp = ativos.filter(a => a.atribuicoes.length < a.necessarios).length;
+  const semOp = ativos.filter(a => a.falta_operador).length;
   const sugeridas = ativos.reduce((n, a) => n + a.atribuicoes.filter(t => t.estado === 'sugerida').length, 0);
   const s = d.sync || {};
   $app.innerHTML = `
@@ -248,7 +248,7 @@ const MOTIVO_SEM_OP = { espaco: 'Só espaço · sem operador', bloqueio: 'Bloque
 
 function cardAgendamento(a) {
   const semOp = !a.cancelado && a.sem_operador_motivo && !a.forcar_operador;
-  const falta = !a.cancelado && a.atribuicoes.length < a.necessarios;
+  const falta = !!a.falta_operador;
   const sug = a.atribuicoes.some(t => t.estado === 'sugerida');
   const cls = a.cancelado ? 'cancel' : semOp ? 'semop' : falta ? 'falta' : sug ? 'sug' : 'ok';
   const turnos = a.turnos && a.turnos.length ? a.turnos : [{ indice: 1, total: 1, inicio: a.inicio, fim: a.fim, atribuicoes: a.atribuicoes, candidatos: a.candidatos }];

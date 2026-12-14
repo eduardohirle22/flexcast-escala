@@ -97,6 +97,9 @@ def _agendamento(ag: Agendamento, sit: escala.Situacao | None = None, s=None) ->
         "atribuicoes": [_atribuicao(at) for at in ag.atribuicoes],
     }
     ts = escala.turnos(ag)
+    nec = escala.necessarios(ag)
+    d["falta_operador"] = not ag.cancelado and any(
+        sum(1 for at in ag.atribuicoes if (at.turno or 1) == t.indice) < nec for t in ts)
     d["turnos"] = [{"indice": t.indice, "total": t.total, "inicio": t.inicio.isoformat(), "fim": t.fim.isoformat(),
                     "atribuicoes": [_atribuicao(at) for at in ag.atribuicoes if (at.turno or 1) == t.indice]}
                    for t in ts]
@@ -264,6 +267,9 @@ async def minha_escala(dias: int = 14, u: Usuario = Depends(usuario_atual)):
              .order_by(Agendamento.inicio))
         itens = []
         for ag in s.scalars(q).unique():
+            if not any((at.turno or 1) <= len(escala.turnos(ag)) for at in ag.atribuicoes
+                       if at.operador_id == u.id and at.estado == "confirmada"):
+                continue  # turno que deixou de existir não mostra a gravação (nem a descrição)
             d = _agendamento(ag)
             d["meus_turnos"] = _meus_turnos(ag, u.id)
             d["meu_turno"] = d["meus_turnos"][0] if d["meus_turnos"] else None
@@ -278,11 +284,12 @@ class Ciente(BaseModel):
 @app.post("/api/minha-escala/ciente")
 async def marcar_ciente(dados: Ciente, u: Usuario = Depends(usuario_atual)):
     with sessao() as s:
-        at = s.scalar(select(Atribuicao).where(Atribuicao.agendamento_id == dados.agendamento_id,
-                                               Atribuicao.operador_id == u.id))
-        if not at:
+        ats = s.scalars(select(Atribuicao).where(Atribuicao.agendamento_id == dados.agendamento_id,
+                                                 Atribuicao.operador_id == u.id)).all()
+        if not ats:
             raise HTTPException(404, "Você não está escalado nessa gravação.")
-        at.ciente_em = agora()
+        for at in ats:  # todos os turnos da pessoa nessa gravação
+            at.ciente_em = agora()
     return {"ok": True}
 
 
@@ -349,6 +356,7 @@ async def editar_agendamento(ag_id: int, dados: EdicaoAgendamento, u: Usuario = 
             if ag.origem != "manual":
                 raise HTTPException(400, "Dados de reservas do Conexa são alterados no Conexa.")
             setattr(ag, col, v.replace(tzinfo=None) if isinstance(v, datetime) else v)
+        escala.podar_turnos(s, ag, u.id)
         return _agendamento(ag)
 
 
@@ -627,10 +635,10 @@ async def gravar_config(dados: dict, u: Usuario = Depends(so_chefe)):
     if "turno_max_horas" in dados:
         try:
             horas = float(str(dados["turno_max_horas"]).replace(",", "."))
-            if horas < 0:
+            if horas < 0 or 0 < horas < 1:
                 raise ValueError
         except ValueError:
-            raise HTTPException(400, "Horas por turno precisa ser um número ≥ 0 (0 desliga o revezamento).")
+            raise HTTPException(400, "Horas por turno: 0 (desliga o revezamento) ou pelo menos 1.")
         dados["turno_max_horas"] = f"{horas:g}"
     for k in ("sync_intervalo_min", "sync_dias", "folga_antes_min", "folga_depois_min", "turno_passagem_min"):
         if k in dados:
@@ -639,9 +647,19 @@ async def gravar_config(dados: dict, u: Usuario = Depends(so_chefe)):
                     raise ValueError
             except (TypeError, ValueError):
                 raise HTTPException(400, f"{k} precisa ser um número inteiro ≥ 0.")
+    horas = float(dados.get("turno_max_horas", ajustes.ler("turno_max_horas")) or 0)
+    passagem = int(dados.get("turno_passagem_min", ajustes.ler_int("turno_passagem_min")))
+    if horas and passagem * 2 >= horas * 60:
+        raise HTTPException(400, "A passagem entre turnos precisa ser menor que metade do turno.")
     ajustes.gravar(dados)
     with sessao() as s:
         s.add(Historico(usuario_id=u.id, texto=f"{u.nome} alterou as configurações"))
+        if {"turno_max_horas", "turno_passagem_min", "palavras_so_espaco", "palavras_bloqueio"} & dados.keys():
+            hoje = datetime.combine(agora().date(), datetime.min.time())
+            for ag in s.scalars(select(Agendamento).where(Agendamento.fim >= hoje)):
+                if {"palavras_so_espaco", "palavras_bloqueio"} & dados.keys() and ag.origem == "conexa":
+                    ag.sem_operador_motivo = conexa.classificar_sem_operador(ag.observacoes)
+                escala.podar_turnos(s, ag, u.id)
     return ajustes.todos_publicos()
 
 

@@ -9,7 +9,8 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship,
 from .config import DATABASE_URL
 
 _kw = {"connect_args": {"check_same_thread": False}} if DATABASE_URL.startswith("sqlite") else {"pool_pre_ping": True}
-engine = create_engine(DATABASE_URL, **_kw)
+# hide_parameters: um erro de banco não pode levar a descrição da reserva (contatos) para o log
+engine = create_engine(DATABASE_URL, hide_parameters=True, **_kw)
 
 if DATABASE_URL.startswith("sqlite"):
     @event.listens_for(engine, "connect")
