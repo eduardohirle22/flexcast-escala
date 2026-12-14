@@ -155,8 +155,9 @@ def test_pessoa_nova_entra_no_fim(chefe, fila):
     with sessao() as s:  # qualquer caminho de cadastro (login local, Keycloak, primeiro admin) passa por aqui
         s.add(Usuario(sub="f:nova", nome="Fila Nova", papel="operador", nivel=1))
     lista = chefe.get("/api/usuarios").json()
-    ativos = [u for u in lista if u["ativo"]]
-    assert ativos[-1]["nome"] == "Fila Nova" and ativos[-1]["prioridade"] == max(u["prioridade"] for u in lista)
+    ops = [u for u in lista if u["ativo"] and u["papel"] != "chefe"]  # admins vêm depois, sempre
+    assert ops[-1]["nome"] == "Fila Nova" and ops[-1]["prioridade"] == max(u["prioridade"] for u in lista)
+    assert all(u["papel"] == "chefe" for u in lista[len(ops):] if u["ativo"])
 
 
 # ------------------------------------------------------------------ Task 3: avisos de mudança
