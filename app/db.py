@@ -49,7 +49,7 @@ class Usuario(Base):
     ativo: Mapped[bool] = mapped_column(Boolean, default=True)
     criado_em: Mapped[datetime] = mapped_column(DateTime, default=agora)
     # fila do admin: 1 = primeiro a receber gravações; quem entra vai para o fim
-    prioridade: Mapped[int] = mapped_column(Integer, default=0)
+    prioridade: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
 class DisponibilidadeSemanal(Base):
@@ -116,6 +116,8 @@ class Atribuicao(Base):
     origem: Mapped[str] = mapped_column(String(20), default="manual")  # automatica | manual
     ciente_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     criado_em: Mapped[datetime] = mapped_column(DateTime, default=agora)
+    # o que mudou na reserva desde o último "Estou ciente" (some quando a pessoa dá ciente)
+    aviso: Mapped[str] = mapped_column(String(300), default="", server_default="")
 
     agendamento: Mapped[Agendamento] = relationship(back_populates="atribuicoes")
     operador: Mapped[Usuario] = relationship(lazy="joined")
@@ -174,6 +176,8 @@ def _migrar():
         if "prioridade" not in colunas:  # fila começa na ordem de cadastro
             con.execute(text("ALTER TABLE usuarios ADD COLUMN prioridade INTEGER DEFAULT 0"))
             con.execute(text("UPDATE usuarios SET prioridade = id"))
+        if "aviso" not in col_at:
+            con.execute(text("ALTER TABLE atribuicoes ADD COLUMN aviso VARCHAR(300) DEFAULT ''"))
         if "turno" not in col_at:
             con.execute(text("ALTER TABLE atribuicoes ADD COLUMN turno INTEGER DEFAULT 1"))
         if "sem_operador_motivo" not in col_ag:

@@ -127,3 +127,90 @@ def test_pessoa_nova_entra_no_fim(chefe, fila):
     lista = chefe.get("/api/usuarios").json()
     ativos = [u for u in lista if u["ativo"]]
     assert ativos[-1]["nome"] == "Fila Nova" and ativos[-1]["prioridade"] == max(u["prioridade"] for u in lista)
+
+
+# ------------------------------------------------------------------ Task 3: avisos de mudança
+TER = date(2027, 4, 6)  # terça
+
+
+def _r(bid, ini="10:00", fim="12:00", notes="TIPO: Gravação", cliente="Cliente Aviso", status="paid", sala=2140):
+    r = _reserva(bid, ini, fim, TER, sala=sala, notes=notes)
+    return {**r, "customerName": cliente, "status": status}
+
+
+def _meu(op, conexa_id):
+    return next((x for x in op.get("/api/minha-escala?dias=1000").json()["agendamentos"]
+                 if x["conexa_id"] == conexa_id), None)
+
+
+def _escalar_caio(chefe, conexa_id):
+    with sessao() as s:
+        aid = s.query(Agendamento).filter_by(conexa_id=conexa_id).one().id
+    chefe.put(f"/api/agendamentos/{aid}/operadores", json={"operador_ids": [ids()["Caio"]], "estado": "confirmada"})
+    return aid
+
+
+def test_reserva_nova_nao_avisa(chefe):
+    caio = entrar("caio")
+    _gravar(_r(96000))
+    _escalar_caio(chefe, 96000)
+    assert _meu(caio, 96000)["meu_aviso"] == ""
+
+
+def test_mudanca_de_horario_avisa_e_pede_ciente(chefe):
+    caio = entrar("caio")
+    _gravar(_r(96001))
+    aid = _escalar_caio(chefe, 96001)
+    assert caio.post("/api/minha-escala/ciente", json={"agendamento_id": aid}).status_code == 200
+    _gravar(_r(96001, "14:00", "16:00"))
+    item = _meu(caio, 96001)
+    assert "Horário mudou" in item["meu_aviso"] and "10:00–12:00" in item["meu_aviso"] and "14:00–16:00" in item["meu_aviso"]
+    assert all(at["ciente"] is None for at in item["atribuicoes"])
+
+
+def test_estudio_e_descricao_mudados_avisam(chefe):
+    caio = entrar("caio")
+    _gravar(_r(96002))
+    _escalar_caio(chefe, 96002)
+    _gravar(_r(96002, notes="TIPO: Gravação\nBRIEFING: trazer teleprompter", sala=2139))
+    aviso = _meu(caio, 96002)["meu_aviso"]
+    assert "Estúdio mudou" in aviso and "descrição da reserva mudou" in aviso
+
+
+def test_cancelamento_avisa(chefe):
+    caio = entrar("caio")
+    _gravar(_r(96003))
+    aid = _escalar_caio(chefe, 96003)
+    _gravar(_r(96003, status="cancelled"))
+    item = _meu(caio, 96003)
+    assert item["cancelado"] is True and "Cancelada" in item["meu_aviso"]
+    caio.post("/api/minha-escala/ciente", json={"agendamento_id": aid})
+    assert _meu(caio, 96003) is None  # depois do ciente, a cancelada sai da Minha escala
+
+
+def test_troca_so_de_cliente_nao_avisa(chefe):
+    caio = entrar("caio")
+    _gravar(_r(96004))
+    _escalar_caio(chefe, 96004)
+    _gravar(_r(96004, cliente="Outro Nome"))
+    assert _meu(caio, 96004)["meu_aviso"] == ""
+
+
+def test_ciente_limpa_aviso(chefe):
+    caio = entrar("caio")
+    _gravar(_r(96005))
+    aid = _escalar_caio(chefe, 96005)
+    _gravar(_r(96005, "11:00", "12:00"))
+    assert _meu(caio, 96005)["meu_aviso"]
+    caio.post("/api/minha-escala/ciente", json={"agendamento_id": aid})
+    assert _meu(caio, 96005)["meu_aviso"] == ""
+
+
+def test_admin_muda_horario_manual_avisa(chefe):
+    caio = entrar("caio")
+    r = chefe.post("/api/agendamentos", json={"sala": "Sala Manual", "cliente": "X", "tipo": "Gravação",
+                                               "inicio": f"{TER}T08:00:00", "fim": f"{TER}T09:00:00"}).json()
+    chefe.put(f"/api/agendamentos/{r['id']}/operadores", json={"operador_ids": [ids()["Caio"]]})
+    chefe.patch(f"/api/agendamentos/{r['id']}", json={"inicio": f"{TER}T08:30:00", "fim": f"{TER}T09:30:00"})
+    item = next(x for x in caio.get("/api/minha-escala?dias=1000").json()["agendamentos"] if x["id"] == r["id"])
+    assert "Horário mudou" in item["meu_aviso"]

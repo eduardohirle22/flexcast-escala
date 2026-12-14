@@ -106,6 +106,41 @@ def turno_de(ag: Agendamento, indice: int) -> Turno | None:
     return ts[indice - 1] if 1 <= indice <= len(ts) else None
 
 
+def _periodo(ini: datetime, fim: datetime) -> str:
+    return f"{ini:%d/%m} {ini:%H:%M}–{fim:%H:%M}"
+
+
+def mudancas(antes: dict, depois: dict) -> list[str]:
+    """Textos de aviso ao operador; antes/depois têm inicio, fim, sala, descricao, cancelado. Nunca cita a descrição."""
+    out = []
+    if depois["cancelado"] and not antes["cancelado"]:
+        return ["Cancelada no Conexa" if depois.get("conexa", True) else "Cancelada pelo admin"]
+    if antes["cancelado"] and not depois["cancelado"]:
+        out.append("A reserva foi reativada")
+    if (antes["inicio"], antes["fim"]) != (depois["inicio"], depois["fim"]):
+        out.append(f"Horário mudou: era {_periodo(antes['inicio'], antes['fim'])}, "
+                   f"agora {_periodo(depois['inicio'], depois['fim'])}")
+    if antes["sala"] != depois["sala"]:
+        out.append(f"Estúdio mudou: era {antes['sala']}, agora {depois['sala']}")
+    if (antes.get("descricao") or "") != (depois.get("descricao") or ""):
+        out.append("A descrição da reserva mudou — leia de novo")
+    return out
+
+
+def avisar(ag: Agendamento, textos: list[str]):
+    """Grava o aviso em quem está escalado e volta a pedir o 'Estou ciente'."""
+    if not textos:
+        return
+    for at in ag.atribuicoes:
+        at.aviso = " · ".join(x for x in [at.aviso or "", *textos] if x)[:300]
+        at.ciente_em = None
+
+
+def foto(ag: Agendamento) -> dict:
+    return {"inicio": ag.inicio, "fim": ag.fim, "sala": ag.sala_nome, "descricao": ag.observacoes or "",
+            "cancelado": bool(ag.cancelado), "conexa": ag.origem == "conexa"}
+
+
 def podar_turnos(s, ag: Agendamento, usuario_id: int | None = None) -> int:
     """Remove atribuições que não valem mais: turno que deixou de existir (reserva encurtou ou o limite mudou)
     ou reserva que passou a não precisar de operador ("só espaço", bloqueio)."""

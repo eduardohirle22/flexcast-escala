@@ -114,6 +114,7 @@ def _agendamento(ag: Agendamento, sit: escala.Situacao | None = None, s=None) ->
 
 def _atribuicao(at: Atribuicao) -> dict:
     return {"id": at.id, "operador_id": at.operador_id, "operador": at.operador.nome, "turno": at.turno or 1,
+            "aviso": at.aviso or "",
             "telefone": at.operador.telefone, "estado": at.estado, "origem": at.origem,
             "ciente": at.ciente_em.isoformat() if at.ciente_em else None}
 
@@ -267,10 +268,13 @@ async def minha_escala(dias: int = 14, u: Usuario = Depends(usuario_atual)):
              .order_by(Agendamento.inicio))
         itens = []
         for ag in s.scalars(q).unique():
-            if not any((at.turno or 1) <= len(escala.turnos(ag)) for at in ag.atribuicoes
-                       if at.operador_id == u.id and at.estado == "confirmada"):
+            minhas = [at for at in ag.atribuicoes if at.operador_id == u.id and at.estado == "confirmada"]
+            if not any((at.turno or 1) <= len(escala.turnos(ag)) for at in minhas):
                 continue  # turno que deixou de existir não mostra a gravação (nem a descrição)
+            if ag.cancelado and all(at.ciente_em and not at.aviso for at in minhas):
+                continue  # cancelada e a pessoa já viu o aviso
             d = _agendamento(ag)
+            d["meu_aviso"] = " · ".join(dict.fromkeys(at.aviso for at in minhas if at.aviso))
             d["meus_turnos"] = _meus_turnos(ag, u.id)
             d["meu_turno"] = d["meus_turnos"][0] if d["meus_turnos"] else None
             itens.append(d)
@@ -289,7 +293,7 @@ async def marcar_ciente(dados: Ciente, u: Usuario = Depends(usuario_atual)):
         if not ats:
             raise HTTPException(404, "Você não está escalado nessa gravação.")
         for at in ats:  # todos os turnos da pessoa nessa gravação
-            at.ciente_em = agora()
+            at.ciente_em, at.aviso = agora(), ""
     return {"ok": True}
 
 
@@ -347,6 +351,7 @@ async def editar_agendamento(ag_id: int, dados: EdicaoAgendamento, u: Usuario = 
             ag.nota_chefe = dados.nota_chefe
         if dados.forcar_operador is not None:
             ag.forcar_operador = dados.forcar_operador
+        antes = escala.foto(ag)
         manuais = {"sala": "sala_nome", "cliente": "cliente_nome", "inicio": "inicio", "fim": "fim",
                    "tipo": "tipo", "cancelado": "cancelado"}
         for campo, col in manuais.items():
@@ -356,6 +361,7 @@ async def editar_agendamento(ag_id: int, dados: EdicaoAgendamento, u: Usuario = 
             if ag.origem != "manual":
                 raise HTTPException(400, "Dados de reservas do Conexa são alterados no Conexa.")
             setattr(ag, col, v.replace(tzinfo=None) if isinstance(v, datetime) else v)
+        escala.avisar(ag, escala.mudancas(antes, escala.foto(ag)))
         escala.podar_turnos(s, ag, u.id)
         return _agendamento(ag)
 

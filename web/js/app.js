@@ -264,6 +264,7 @@ function cardAgendamento(a) {
           <select data-slot="${i}">${opcoes(tr.candidatos, at ? at.operador_id : null)}</select>
           ${at ? `<span class="chip ${at.estado === 'confirmada' ? 'g' : ''}">${at.estado === 'confirmada' ? 'confirmada' : 'sugerida'}</span>` : ''}
           ${at && at.estado === 'confirmada' ? (at.ciente ? '<span class="chip g">operador ciente</span>' : '<span class="chip">aguardando ciente</span>') : ''}
+          ${at && at.aviso ? `<span class="chip y" title="${esc(at.aviso)}">avisado da mudança</span>` : ''}
           ${at && at.telefone ? `<a class="btn ghost sm" target="_blank" rel="noopener" href="${esc(whatsapp(at.telefone, mensagemWhats(a)))}">WhatsApp</a>` : ''}
         </div>`).join('')}</div>`;
   };
@@ -402,6 +403,7 @@ async function telaMinha() {
             ${a.pessoas ? `<span class="chip">Pessoas: ${esc(a.pessoas)}</span>` : ''}
             ${colegas.length && !a.meu_turno ? `<span class="chip">com ${esc(colegas.join(', '))}</span>` : ''}
           </div>
+          ${a.meu_aviso ? `<div class="aviso-mudanca"><b>${a.cancelado ? 'Cancelada' : 'Mudou'}</b> ${esc(a.meu_aviso)}</div>` : ''}
           ${(a.meus_turnos || []).filter(t => t.total > 1).map(t => `<div class="turno-meu">
             <b>Seu turno: ${t.indice} de ${t.total} · ${hm(t.inicio)}–${hm(t.fim)}</b>
             ${t.recebe_de ? `<span>recebe de ${esc(t.recebe_de)} às ${hm(t.inicio)}</span>` : '<span>abre o estúdio</span>'}
@@ -409,8 +411,9 @@ async function telaMinha() {
           </div>`).join('')}
           ${a.nota_chefe ? `<div class="det" style="color:var(--yellow)">Admin: ${esc(a.nota_chefe)}</div>` : ''}
           ${descricaoHtml(a)}
-          ${a.cancelado ? '' : `<div class="row" style="margin-top:10px">${minha && minha.ciente
-            ? '<span class="chip g">✓ ciente</span>' : `<button class="btn sm" data-ciente="${a.id}">Estou ciente</button>`}</div>`}
+          <div class="row" style="margin-top:10px">${minha && minha.ciente
+            ? '<span class="chip g">✓ ciente</span>'
+            : `<button class="btn sm" data-ciente="${a.id}">${a.cancelado ? 'Entendi, está cancelada' : 'Estou ciente'}</button>`}</div>
         </div>`;
       }).join('')}`).join('') : '<div class="vazio">Nenhuma gravação confirmada para você ainda.</div>'}`;
   $app.querySelectorAll('[data-ciente]').forEach(b => b.onclick = async () => {
