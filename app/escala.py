@@ -103,6 +103,29 @@ def turnos(ag: Agendamento, max_min: int | None = None, passagem_min: int | None
     return out
 
 
+def imprevisto(s, usuario_id: int, inicio: datetime, fim: datetime) -> str:
+    """Texto do imprevisto (indisponibilidade lançada) que bate com o horário, ou "" se não houver."""
+    for e in s.scalars(select(Excecao).where(Excecao.usuario_id == usuario_id, Excecao.disponivel.is_(False),
+                                             Excecao.data == inicio.date().isoformat())):
+        if e.inicio:
+            if not (_hm(inicio.date(), e.inicio) < fim and inicio < _hm(inicio.date(), e.fim)):
+                continue
+            txt = f"indisponível das {e.inicio} às {e.fim}"
+        else:
+            txt = "indisponível o dia todo"
+        return txt + (f" ({e.motivo})" if e.motivo else "")
+    return ""
+
+
+def imprevisto_da_atribuicao(s, at: Atribuicao) -> str:
+    """Só vale para gravação confirmada e ativa: é a que o admin precisa trocar."""
+    ag = at.agendamento
+    if at.estado != "confirmada" or ag.cancelado:
+        return ""
+    t = turno_de(ag, at.turno or 1)
+    return imprevisto(s, at.operador_id, t.inicio, t.fim) if t else ""
+
+
 def turno_de(ag: Agendamento, indice: int) -> Turno | None:
     ts = turnos(ag)
     return ts[indice - 1] if 1 <= indice <= len(ts) else None

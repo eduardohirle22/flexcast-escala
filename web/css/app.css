@@ -446,3 +446,8 @@ td.fila .btn.sm { padding: 2px 8px; }
   .painel table tr:hover td { background: none; }
 }
 @media (max-width: 420px) { .brand-app { display: none; } }
+.card.cancel-alerta { border-color: rgba(239,91,95,.45); padding-left: 26px; }
+.card.cancel-alerta::before { content: ""; position: absolute; left: 0; top: 14px; bottom: 14px; width: 4px; border-radius: 0 4px 4px 0; background: var(--error); }
+.painel td.cli .small { font-weight: 400; }
+.aviso-mudanca.imprevisto { background: var(--error-bg); border-color: rgba(239,91,95,.45); border-left-color: var(--error); }
+.aviso-mudanca.imprevisto b { color: var(--error); }

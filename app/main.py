@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from sqlalchemy.orm import object_session
 
 from . import ajustes, auth, conexa, escala
 from .auth import COOKIE, COOKIE_OIDC, ErroLogin, so_chefe, usuario_atual
@@ -117,6 +118,7 @@ def _agendamento(ag: Agendamento, sit: escala.Situacao | None = None, s=None) ->
 def _atribuicao(at: Atribuicao) -> dict:
     return {"id": at.id, "operador_id": at.operador_id, "operador": at.operador.nome, "turno": at.turno or 1,
             "aviso": escala.aviso_de(at),
+            "imprevisto": escala.imprevisto_da_atribuicao(object_session(at), at),
             "telefone": at.operador.telefone, "estado": at.estado, "origem": at.origem,
             # ciente só vale para o que a pessoa viu: se a reserva mudou depois, volta a ser pedido
             "ciente": at.ciente_em.isoformat() if at.ciente_em and not escala.aviso_de(at) else None}
@@ -303,7 +305,7 @@ async def escala_equipe(inicio: str | None = None, dias: int = 7, pessoa: int | 
         ags = escala.agendamentos_do_periodo(s, ini, ini + timedelta(days=dias), incluir_cancelados=True)
         por_pessoa: dict[int, list[dict]] = {}
         minutos: dict[int, int] = {}
-        sem_operador = []
+        sem_operador, trocar = [], []
         for ag in ags:
             ts = {t.indice: t for t in escala.turnos(ag)}
             base = {"agendamento_id": ag.id, "conexa_id": ag.conexa_id, "sala": ag.sala_nome,
@@ -313,9 +315,12 @@ async def escala_equipe(inicio: str | None = None, dias: int = 7, pessoa: int | 
                 if not t:
                     continue
                 at_d = _atribuicao(at)
-                por_pessoa.setdefault(at.operador_id, []).append({
-                    **base, "inicio": t.inicio.isoformat(), "fim": t.fim.isoformat(), "turno": t.indice,
-                    "total_turnos": t.total, "estado": at.estado, "ciente": at_d["ciente"], "aviso": at_d["aviso"]})
+                item = {**base, "inicio": t.inicio.isoformat(), "fim": t.fim.isoformat(), "turno": t.indice,
+                        "total_turnos": t.total, "estado": at.estado, "ciente": at_d["ciente"],
+                        "aviso": at_d["aviso"], "imprevisto": at_d["imprevisto"]}
+                por_pessoa.setdefault(at.operador_id, []).append(item)
+                if item["imprevisto"] and (pessoa is None or pessoa == at.operador_id):
+                    trocar.append({**item, "operador": at.operador.nome, "operador_id": at.operador_id})
                 if at.estado == "confirmada" and not ag.cancelado:
                     minutos[at.operador_id] = minutos.get(at.operador_id, 0) + int(
                         (t.fim - t.inicio).total_seconds() // 60)
@@ -334,7 +339,7 @@ async def escala_equipe(inicio: str | None = None, dias: int = 7, pessoa: int | 
         return {"inicio": dia.isoformat(), "dias": dias,
                 "pessoas": [{"id": p.id, "nome": p.nome, "papel": p.papel, "nivel": p.nivel,
                              "minutos": minutos.get(p.id, 0), "itens": por_pessoa.get(p.id, [])} for p in pessoas],
-                "sem_operador": sem_operador if pessoa is None else []}
+                "sem_operador": sem_operador if pessoa is None else [], "trocar": trocar}
 
 
 @app.post("/api/minha-escala/saidas/{saida_id}/visto")
@@ -572,7 +577,24 @@ async def criar_excecao(dados: NovaExcecao, usuario_id: int | None = None, u: Us
             f"{quem.nome}: {'disponível extra' if dados.disponivel else 'indisponível'} em "
             f"{dados.data:%d/%m} {dados.inicio}–{dados.fim}".rstrip("–"))))
         s.flush()
-        return {"id": e.id}
+        conflitos = []
+        if not dados.disponivel:
+            ini = datetime.combine(dados.data, datetime.min.time())
+            q = (select(Atribuicao).join(Agendamento)
+                 .where(Atribuicao.operador_id == alvo, Atribuicao.estado == "confirmada",
+                        Agendamento.cancelado.is_(False),
+                        Agendamento.inicio < ini + timedelta(days=1), Agendamento.fim > ini)
+                 .order_by(Agendamento.inicio))
+            for at in s.scalars(q):
+                t = escala.turno_de(at.agendamento, at.turno or 1)
+                if t and t.inicio.date() == dados.data and escala.imprevisto_da_atribuicao(s, at):
+                    ag = at.agendamento
+                    conflitos.append({"agendamento_id": ag.id, "sala": ag.sala_nome, "cliente": ag.cliente_nome,
+                                      "inicio": t.inicio.isoformat(), "fim": t.fim.isoformat()})
+                    s.add(Historico(usuario_id=u.id, texto=(
+                        f"{quem.nome} lançou imprevisto sobre gravação confirmada: {ag.sala_nome} "
+                        f"{t.inicio:%d/%m %H:%M}–{t.fim:%H:%M} ({ag.cliente_nome}) — precisa trocar")))
+        return {"id": e.id, "conflitos": conflitos}
 
 
 @app.delete("/api/disponibilidade/excecoes/{exc_id}")

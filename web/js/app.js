@@ -266,6 +266,7 @@ async function telaEscalas() {
       <td>${esc(i.sala || '—')}</td>
       <td class="cli">${esc(i.cliente || '—')}</td>
       <td>${i.cancelado ? '<span class="chip r">cancelada</span>'
+        : i.imprevisto ? `<span class="chip r" title="${esc(i.imprevisto)}">imprevisto · precisa trocar</span>`
         : i.estado !== 'confirmada' ? '<span class="chip">sugerida</span>'
         : i.aviso ? '<span class="chip y">mudou · aguardando ciente</span>'
         : i.ciente ? '<span class="chip g">ciente</span>' : '<span class="chip">aguardando ciente</span>'}</td>
@@ -282,6 +283,14 @@ async function telaEscalas() {
         `<option value="${p.id}" ${String(p.id) === String(escPessoa) ? 'selected' : ''}>${esc(p.nome)}</option>`).join('')}</select>
     </div>
     <p class="sync">${esc(dataLonga(escInicio))}${escDias > 1 ? ' até ' + esc(dataLonga(fim)).toLowerCase() : ''} · horas confirmadas, sem contar preparação</p>
+    ${d.trocar.length ? `<div class="card cancel-alerta painel">
+      <h2>Precisa trocar operador <span class="chip r">${d.trocar.length}</span></h2>
+      <p class="small muted">A pessoa lançou um imprevisto depois de confirmada. Ela continua escalada até você trocar.</p>
+      <div class="tablewrap"><table><tbody>${d.trocar.map(x => `<tr>
+        <td class="quando"><b>${esc(diaCurto(x.inicio))}</b></td><td class="mono">${hm(x.inicio)}–${hm(x.fim)}</td>
+        <td>${esc(x.sala || '—')}</td><td class="cli">${esc(x.operador)} · ${esc(x.cliente || '—')}<br><span class="small muted">${esc(x.imprevisto)}</span></td>
+        <td><a class="btn ghost sm" href="#/agenda?data=${x.inicio.slice(0, 10)}">Trocar na agenda</a></td></tr>`).join('')}
+      </tbody></table></div></div>` : ''}
     ${d.sem_operador.length ? `<div class="card falta painel">
       <h2>Sem operador <span class="chip y">${d.sem_operador.length}</span></h2>
       <div class="tablewrap"><table><tbody>${d.sem_operador.map(x => `<tr>
@@ -339,6 +348,7 @@ function cardAgendamento(a) {
           ${at ? `<span class="chip ${at.estado === 'confirmada' ? 'g' : ''}">${at.estado === 'confirmada' ? 'confirmada' : 'sugerida'}</span>` : ''}
           ${at && at.estado === 'confirmada' ? (at.ciente ? '<span class="chip g">operador ciente</span>' : '<span class="chip">aguardando ciente</span>') : ''}
           ${at && at.aviso ? `<span class="chip y" title="${esc(at.aviso)}">avisado da mudança</span>` : ''}
+          ${at && at.imprevisto ? `<span class="chip r" title="${esc(at.imprevisto)}">imprevisto · precisa trocar</span>` : ''}
           ${at && at.telefone ? `<a class="btn ghost sm" target="_blank" rel="noopener" href="${esc(whatsapp(at.telefone, mensagemWhats(a)))}">WhatsApp</a>` : ''}
         </div>`).join('')}</div>`;
   };
@@ -480,6 +490,7 @@ async function telaMinha() {
             ${colegas.length && !a.meu_turno ? `<span class="chip">com ${esc(colegas.join(', '))}</span>` : ''}
           </div>
           ${a.meu_aviso ? `<div class="aviso-mudanca"><b>${a.cancelado ? 'Cancelada' : 'Mudou'}</b> ${esc(a.meu_aviso)}</div>` : ''}
+          ${minha && minha.imprevisto ? `<div class="aviso-mudanca imprevisto"><b>Imprevisto</b> Você marcou ${esc(minha.imprevisto)}. O admin foi avisado; até ele trocar, a gravação continua com você.</div>` : ''}
           ${(a.meus_turnos || []).filter(t => t.total > 1).map(t => `<div class="turno-meu">
             <b>Seu turno: ${t.indice} de ${t.total} · ${hm(t.inicio)}–${hm(t.fim)}</b>
             ${t.recebe_de ? `<span>recebe de ${esc(t.recebe_de)} às ${hm(t.inicio)}</span>` : '<span>abre o estúdio</span>'}
@@ -585,7 +596,20 @@ async function telaDisponibilidade() {
     const tipo = fx.tipo.value;
     const corpo = { data: fx.data.value, disponivel: tipo === 'extra', motivo: fx.motivo.value,
       inicio: tipo === 'folga' ? '' : fx.ini.value, fim: tipo === 'folga' ? '' : fx.fim.value };
-    if (await tentar(() => api('POST', `/api/disponibilidade/excecoes?usuario_id=${alvo}`, corpo))) { toast('Adicionada.'); telaDisponibilidade(); }
+    const r = await tentar(() => api('POST', `/api/disponibilidade/excecoes?usuario_id=${alvo}`, corpo));
+    if (!r) return;
+    telaDisponibilidade();
+    if (!r.conflitos || !r.conflitos.length) return toast('Adicionada.');
+    const proprio = alvo === eu.id;
+    modal(`<h2>${proprio ? 'Você já está escalado nesse horário' : 'A pessoa já está escalada nesse horário'}</h2>
+      <p class="muted">${r.conflitos.length > 1 ? 'Estas gravações confirmadas batem' : 'Esta gravação confirmada bate'} com o imprevisto:</p>
+      ${r.conflitos.map(c => `<div class="aviso-mudanca"><b>${esc(diaCurto(c.inicio))} · ${hm(c.inicio)}–${hm(c.fim)}</b>
+        ${esc(c.sala || '')} · ${esc(c.cliente || '')}</div>`).join('')}
+      <p class="small" style="margin-top:14px">${proprio
+        ? 'O admin já foi avisado e vai decidir a troca. Até ele trocar, você continua escalado — se puder, fale com ele também.'
+        : 'Ela continua escalada até você trocar o operador na Agenda.'}</p>
+      <div class="row" style="margin-top:16px"><span class="grow"></span><button class="btn" data-ok>Entendi</button></div>`,
+      (m, fechar) => { m.querySelector('[data-ok]').onclick = fechar; });
   };
   $app.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
     if (await tentar(() => api('DELETE', `/api/disponibilidade/excecoes/${b.dataset.del}`))) telaDisponibilidade();
