@@ -183,3 +183,10 @@ td.acoes, td.mono { white-space: nowrap; }
 .turno-meu { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; padding: 8px 10px; border-radius: 8px;
   background: rgba(33, 161, 121, .1); border: 1px solid rgba(33, 161, 121, .4); font-size: 13px; }
 .turno-meu b { width: 100%; color: var(--green, #21A179); }
+.descricao { margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: var(--surface-2, #1c1c1c);
+  border: 1px solid var(--border); font-size: 13px; line-height: 1.5; white-space: normal; overflow-wrap: anywhere; }
+.descricao-tit { font: 500 11px var(--font-sub, Poppins, sans-serif); letter-spacing: .8px; text-transform: uppercase;
+  color: var(--green, #21A179); margin-bottom: 4px; }
+.descricao .linha + .linha { margin-top: 2px; }
+.descricao b { color: var(--yellow, #FFD447); font-weight: 600; font-size: 12px; }
+.descricao a { color: var(--green, #21A179); }

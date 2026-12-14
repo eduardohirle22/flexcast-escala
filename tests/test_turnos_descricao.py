@@ -209,3 +209,37 @@ def test_config_dos_turnos_valida(chefe):
     assert r.status_code == 200 and r.json()["turno_max_horas"] == "4.5"
     assert len(escala.turnos(_ag_solto("08:00", "18:00"))) == 3  # 600 / 270 → 3 turnos
     chefe.put("/api/config", json={"turno_max_horas": "4", "turno_passagem_min": "15"})
+
+
+# ------------------------------------------------------------------ Task 3: descrição completa
+QUA = date(2027, 3, 3)  # quarta
+BRIEF = "TIPO: Gravação 4k\nPESSOAS: 3\nBRIEFING: Terá teleprompter; Enviar para: rodrigo@exemplo.com.br (61) 98177-1977"
+
+
+def test_partes_descricao():
+    assert conexa.partes_descricao("TIPO: Live\nPESSOAS: 2\nBRIENFING: Live pelo Instagram") == [
+        ("TIPO", "Live"), ("PESSOAS", "2"), ("BRIENFING", "Live pelo Instagram")]
+    assert conexa.partes_descricao("SOMENTE O ESPAÇO") == [("", "SOMENTE O ESPAÇO")]
+    assert conexa.partes_descricao("") == []
+    assert conexa.partes_descricao("Obs: ver http://x.com/a:b") == [("Obs", "ver http://x.com/a:b")]
+
+
+def test_descricao_integral_para_escalado(chefe):
+    caio = entrar("caio")
+    gravar(reserva(90020, 2138, "10:00", "12:00", BRIEF, dia=QUA, cliente="ABDE"))
+    a = ag(90020)
+    chefe.put(f"/api/agendamentos/{a.id}/operadores", json={"operador_ids": [ids()["Caio"]], "estado": "confirmada"})
+    item = next(x for x in caio.get("/api/minha-escala?dias=1000").json()["agendamentos"] if x["id"] == a.id)
+    assert "rodrigo@exemplo.com.br" in item["observacoes"] and "98177-1977" in item["observacoes"]
+    assert ["BRIEFING", "Terá teleprompter; Enviar para: rodrigo@exemplo.com.br (61) 98177-1977"] in item["descricao"]
+
+
+def test_outro_operador_nao_ve():
+    ana = entrar("ana")
+    assert ana.get(f"/api/agenda?data={QUA}").status_code == 403
+    assert all(x["conexa_id"] != 90020 for x in ana.get("/api/minha-escala?dias=1000").json()["agendamentos"])
+
+
+def test_visitantes_da_reserva():
+    gravar({**reserva(90021, 2139, "14:00", "15:00", "TIPO: Live", dia=QUA), "visitantes": "Maria; João"})
+    assert ag(90021).visitantes == "Maria; João"

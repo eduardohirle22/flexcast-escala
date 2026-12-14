@@ -90,6 +90,7 @@ def _agendamento(ag: Agendamento, sit: escala.Situacao | None = None, s=None) ->
         "sala_id": ag.sala_id, "cliente": ag.cliente_nome, "inicio": ag.inicio.isoformat(),
         "fim": ag.fim.isoformat(), "status_conexa": ag.status_conexa, "cancelado": ag.cancelado,
         "tipo": ag.tipo, "pessoas": ag.pessoas, "observacoes": ag.observacoes,
+        "descricao": [list(p) for p in conexa.partes_descricao(ag.observacoes)], "visitantes": ag.visitantes or "",
         "nivel_exigido": ag.nivel_exigido, "operadores_necessarios": ag.operadores_necessarios,
         "nota_chefe": ag.nota_chefe, "sem_operador_motivo": ag.sem_operador_motivo or "",
         "forcar_operador": bool(ag.forcar_operador), "necessarios": escala.necessarios(ag),
@@ -232,7 +233,8 @@ async def trocar_minha_senha(dados: TrocaSenha, request: Request, u: Usuario = D
 
 # ------------------------------------------------------------------ agenda
 @app.get("/api/agenda")
-async def agenda(data: str | None = None, u: Usuario = Depends(usuario_atual)):
+async def agenda(data: str | None = None, u: Usuario = Depends(so_chefe)):
+    # só chefes: a agenda traz a descrição inteira (com contatos) de todas as gravações (ADR-008)
     dia = _dia(data)
     with sessao() as s:
         ini = datetime.combine(dia, datetime.min.time())

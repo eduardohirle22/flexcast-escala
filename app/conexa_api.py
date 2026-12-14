@@ -39,7 +39,19 @@ def normalizar(r: dict) -> dict:
         "customerId": r.get("customerId") or (r.get("customer") or {}).get("id"),
         "startTime": r.get("startTime"), "finalTime": r.get("finalTime"),
         "status": r.get("status") or "", "isActive": r.get("isActive", True), "notes": r.get("notes") or "",
+        "visitantes": _visitantes(r.get("visitors") or r.get("guests") or r.get("visitantes")),
     }
+
+
+def _visitantes(v) -> str:
+    """Visitantes da reserva (lista de nomes/objetos ou texto) em uma linha; nunca e-mail/telefone soltos."""
+    if not v:
+        return ""
+    if isinstance(v, str):
+        return v.strip()
+    if isinstance(v, list):
+        return "; ".join(str(x.get("name") or x.get("nome") or "") if isinstance(x, dict) else str(x) for x in v).strip("; ")
+    return ""
 
 
 class ClienteConexaApi:

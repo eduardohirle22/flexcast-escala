@@ -46,6 +46,21 @@ function whatsapp(tel, texto) {
   const num = n.length <= 11 ? '55' + n : n;
   return `https://wa.me/${num}?text=${encodeURIComponent(texto)}`;
 }
+// Descrição da reserva (vem do Conexa): sempre escapada; e-mail e telefone viram links depois de escapar.
+function linkar(textoEscapado) {
+  return textoEscapado
+    .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, m => `<a href="mailto:${m}">${m}</a>`)
+    .replace(/(?<![\w@.])(?:\+?55\s?)?\(?\d{2}\)?\s?9?\d{4}[-\s]?\d{4}(?!\d)/g,
+      m => `<a href="tel:+55${m.replace(/\D/g, '').replace(/^55(?=\d{10,11}$)/, '')}">${m}</a>`);
+}
+function descricaoHtml(a) {
+  const partes = a.descricao || [];
+  if (!partes.length && !a.visitantes) return '';
+  return `<div class="descricao"><div class="descricao-tit">Descrição da reserva</div>
+    ${partes.map(([r, v]) => `<div class="linha">${r ? `<b>${esc(r)}</b> ` : ''}${linkar(esc(v))}</div>`).join('')}
+    ${a.visitantes ? `<div class="linha"><b>VISITANTES</b> ${linkar(esc(a.visitantes))}</div>` : ''}</div>`;
+}
+
 function modal(html, aoMontar) {
   const bg = document.createElement('div');
   bg.className = 'modal-bg';
@@ -280,8 +295,9 @@ function cardAgendamento(a) {
       </div>
     </div>
     ${a.avisos && a.avisos.length ? `<div class="avisos">⚠ ${a.avisos.map(esc).join(' · ')}</div>` : ''}`}
+    ${descricaoHtml(a)}
     <details class="mais"><summary>Detalhes e ajustes</summary>
-      ${a.observacoes ? `<div class="det">${esc(a.observacoes)}</div>` : ''}
+
       <div class="row" style="margin-top:8px">
         <label class="row">Nível exigido <select data-campo="nivel_exigido">${[1, 2, 3].map(n => `<option ${n === a.nivel_exigido ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
         <label class="row">Operadores <select data-campo="operadores_necessarios">${[1, 2, 3, 4].map(n => `<option ${n === a.operadores_necessarios ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
@@ -392,7 +408,7 @@ async function telaMinha() {
             ${t.passa_para ? `<span>passa para ${esc(t.passa_para)} às ${hm(t.fim)}</span>` : '<span>fecha o estúdio</span>'}
           </div>`).join('')}
           ${a.nota_chefe ? `<div class="det" style="color:var(--yellow)">Chefe: ${esc(a.nota_chefe)}</div>` : ''}
-          ${a.observacoes ? `<details class="mais"><summary>Briefing do agendamento</summary><div class="det">${esc(a.observacoes)}</div></details>` : ''}
+          ${descricaoHtml(a)}
           ${a.cancelado ? '' : `<div class="row" style="margin-top:10px">${minha && minha.ciente
             ? '<span class="chip g">✓ ciente</span>' : `<button class="btn sm" data-ciente="${a.id}">Estou ciente</button>`}</div>`}
         </div>`;

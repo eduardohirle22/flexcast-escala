@@ -176,7 +176,10 @@ def test_sincroniza_pelo_gwapi(chefe):
     assert por_id[817]["tipo"] == "Live" and por_id[817]["nivel_exigido"] == 2
     assert por_id[757]["nivel_exigido"] == 2 and por_id[877]["nivel_exigido"] == 1
     obs = por_id[817]["observacoes"]
-    assert "contato@cliente" not in obs and "99999-1234" not in obs and "[e-mail]" in obs and "[telefone]" in obs
+    # a descrição chega inteira para o chefe (ADR-008); o histórico do sistema nunca leva os contatos
+    assert "contato@cliente.com.br" in obs and "99999-1234" in obs
+    hist = " ".join(h["texto"] for h in chefe.get("/api/historico").json())
+    assert "contato@cliente" not in hist and "99999-1234" not in hist
     chefe.post("/api/conexa/sincronizar")
     assert len(chefe.get(f"/api/agenda?data={HOJE}").json()["agendamentos"]) == 7
 

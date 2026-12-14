@@ -38,3 +38,16 @@ PBKDF2-SHA256 (390 mil iterações, sal por senha), mínimo de 8 caracteres, 8 e
 IP, mesma mensagem para login inexistente e senha errada, redefinir/trocar a senha encerra as outras sessões,
 sessões no servidor com cookie httpOnly, primeiro chefe criado por `ADMIN_LOGIN`/`ADMIN_SENHA` no `.env`.
 O Keycloak continua no código: voltar é só `AUTH_MODO=keycloak` + `OIDC_*`.
+
+## ADR-008 · Descrição completa da reserva para quem está na gravação (14/12/2026)
+Por decisão do Eduardo ("os e-mails são necessários para o envio; o mais importante é o que está na descrição"),
+o app guarda a descrição da reserva do Conexa **inteira**, com e-mails e telefones, e mostra aberta no card. Revisa a
+máscara de contatos do ADR-006. Quem vê: os chefes (agenda, só chefes) e o operador escalado e confirmado naquela
+gravação (Minha escala); outros operadores não. Nada da descrição vai para logs nem para o histórico. O texto é sempre
+escapado na tela; e-mails e telefones viram links. Fora: faturamento e senhas de acesso da reserva.
+
+## ADR-009 · Revezamento em turnos e reservas sem operador (14/12/2026)
+Reserva mais longa que `turno_max_horas` (4 h) vira turnos de tamanho parecido, sobrepostos `turno_passagem_min`
+(15 min) para a passagem; cada turno tem seu operador e ninguém pega dois turnos seguidos (eles se sobrepõem).
+Preparação só antes do 1º turno; pós-gravação só depois do último. 0 desliga. Reservas cuja descrição diz "somente o
+espaço" (só aluguel) ou "ausência da equipe" (bloqueio) não recebem operador; o chefe pode forçar.

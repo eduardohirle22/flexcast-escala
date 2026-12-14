@@ -5,7 +5,8 @@ Operações nomeadas (modeladas pelo operador do gwapi; ver docs/solicitacao-gwa
   {bookingId, roomId, roomName, customerId, startTime, finalTime, status, isActive, notes}.
   As salas ficam fixadas no grant (constraints), não no parâmetro.
 - GWAPI_OP_CLIENTE   params {"customerId": int} → linha {customerId, name}.
-Só guardamos o necessário para a escala; e-mails e telefones das observações são mascarados (§8 do guia).
+A descrição da reserva é guardada inteira (com contatos) para o operador escalado e os chefes (ADR-008);
+nada dela vai para logs ou histórico.
 """
 import logging
 import re
@@ -28,8 +29,6 @@ estado = {"ultima_sync": None, "ultimo_erro": "", "ultimo_aviso": "", "ultima_qt
           "ultimo_request_id": ""}
 TRANSPORTE_TESTE: httpx.AsyncBaseTransport | None = None  # os testes apontam para o simulador do gwapi
 
-_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(\.[\w-]+)+")
-_FONE = re.compile(r"(?<!\d)(\+?55\s?)?\(?\d{2}\)?\s?9?\d{4}[-\s]?\d{4}(?!\d)")
 
 
 def _sem_acento(texto: str) -> str:
@@ -46,9 +45,6 @@ def classificar_sem_operador(notes: str) -> str:
     return ""
 
 
-def mascarar(texto: str) -> str:
-    return _FONE.sub("[telefone]", _EMAIL.sub("[e-mail]", texto or ""))
-
 
 def _local(valor: str) -> datetime:
     dt = datetime.fromisoformat(str(valor).replace("Z", "+00:00"))
@@ -59,6 +55,20 @@ def _local(valor: str) -> datetime:
 
 def _bool(v) -> bool:
     return v if isinstance(v, bool) else str(v).lower() in ("1", "true", "t", "sim")
+
+
+_ROTULO = re.compile(r"^\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ ]{0,29}?)\s*:\s*(?!//)(.*)$")
+
+
+def partes_descricao(notes: str) -> list[tuple[str, str]]:
+    """Descrição da reserva em pares (rótulo, valor): 'BRIEFING: ...' vira ('BRIEFING', '...'); texto solto, ('', texto)."""
+    out = []
+    for linha in (notes or "").splitlines():
+        if not linha.strip():
+            continue
+        m = _ROTULO.match(linha)
+        out.append((m.group(1).strip(), m.group(2).strip()) if m else ("", linha.strip()))
+    return out
 
 
 def ler_observacoes(notes: str) -> dict:
@@ -174,7 +184,8 @@ def _gravar(reservas: list[dict], nomes: dict[int, str], de: datetime, ate: date
                 cliente_id=r.get("customerId"),
                 cliente_nome=(r.get("customerName") or nomes.get(int(r.get("customerId") or 0), "")).strip(),
                 inicio=_local(r["startTime"]), fim=_local(r["finalTime"]),
-                status_conexa=r.get("status") or "", cancelado=cancel, observacoes=mascarar(notes),
+                status_conexa=r.get("status") or "", cancelado=cancel, observacoes=notes,
+                visitantes=(r.get("visitantes") or "")[:2000],
                 tipo=extra.get("tipo", ""), pessoas=extra.get("pessoas", ""),
                 sem_operador_motivo=classificar_sem_operador(notes))
             a = s.scalar(select(Agendamento).where(Agendamento.conexa_id == cid))

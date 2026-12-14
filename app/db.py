@@ -86,7 +86,8 @@ class Agendamento(Base):
     cancelado: Mapped[bool] = mapped_column(Boolean, default=False)
     tipo: Mapped[str] = mapped_column(String(80), default="")
     pessoas: Mapped[str] = mapped_column(String(120), default="")
-    observacoes: Mapped[str] = mapped_column(Text, default="")
+    observacoes: Mapped[str] = mapped_column(Text, default="")  # descrição da reserva, íntegra (ADR-008)
+    visitantes: Mapped[str] = mapped_column(Text, default="")
     nivel_exigido: Mapped[int] = mapped_column(Integer, default=1)
     nivel_manual: Mapped[bool] = mapped_column(Boolean, default=False)  # chefe fixou o nível
     operadores_necessarios: Mapped[int] = mapped_column(Integer, default=1)
@@ -164,6 +165,8 @@ def _migrar():
             con.execute(text("ALTER TABLE atribuicoes ADD COLUMN turno INTEGER DEFAULT 1"))
         if "sem_operador_motivo" not in col_ag:
             con.execute(text("ALTER TABLE agendamentos ADD COLUMN sem_operador_motivo VARCHAR(20) DEFAULT ''"))
+        if "visitantes" not in col_ag:
+            con.execute(text("ALTER TABLE agendamentos ADD COLUMN visitantes TEXT DEFAULT ''"))
         if "forcar_operador" not in col_ag:
             con.execute(text("ALTER TABLE agendamentos ADD COLUMN forcar_operador BOOLEAN DEFAULT FALSE"))
         if "login" not in colunas:
