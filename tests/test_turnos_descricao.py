@@ -160,6 +160,7 @@ def test_minha_escala_mostra_passagem(chefe):
     t = item["meu_turno"]
     assert (t["indice"], t["total"], t["recebe_de"], t["passa_para"]) == (2, 3, "Ana", "Caio")
     assert t["inicio"].endswith("11:20:00") and t["fim"].endswith("14:55:00")
+    assert t["passa_as"].endswith("14:40:00")  # a passagem começa quando o próximo turno chega
     turnos = next(x for x in chefe.get(f"/api/agenda?data={TER}").json()["agendamentos"] if x["id"] == a.id)["turnos"]
     assert [len(x["atribuicoes"]) for x in turnos] == [1, 1, 1]
 
@@ -243,3 +244,9 @@ def test_outro_operador_nao_ve():
 def test_visitantes_da_reserva():
     gravar({**reserva(90021, 2139, "14:00", "15:00", "TIPO: Live", dia=QUA), "visitantes": "Maria; João"})
     assert ag(90021).visitantes == "Maria; João"
+
+
+def test_tela_atualizada_depois_do_deploy(chefe):
+    # sem isto o navegador guarda o app.js antigo por estimativa e o operador fica com a tela velha
+    r = chefe.get("/static/js/app.js")
+    assert r.status_code == 200 and "no-cache" in r.headers.get("cache-control", "")

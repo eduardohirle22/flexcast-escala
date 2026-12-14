@@ -120,7 +120,9 @@ def _meus_turnos(ag: Agendamento, operador_id: int) -> list[dict]:
     nomes = {t.indice: ", ".join(at.operador.nome for at in ag.atribuicoes if (at.turno or 1) == t.indice) or None
              for t in ts}
     return [{"indice": t.indice, "total": t.total, "inicio": t.inicio.isoformat(), "fim": t.fim.isoformat(),
-             "recebe_de": nomes.get(t.indice - 1), "passa_para": nomes.get(t.indice + 1)}
+             "recebe_de": nomes.get(t.indice - 1), "passa_para": nomes.get(t.indice + 1),
+             # a passagem começa quando o próximo turno chega (antes do fim deste)
+             "passa_as": ts[t.indice].inicio.isoformat() if t.indice < len(ts) else None}
             for t in ts for at in ag.atribuicoes
             if at.operador_id == operador_id and (at.turno or 1) == t.indice and at.estado == "confirmada"]
 
@@ -676,7 +678,16 @@ async def erro_http(_req, exc: HTTPException):
     return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
 
 
-app.mount("/static", StaticFiles(directory=WEB), name="static")
+class _Estaticos(StaticFiles):
+    """Sempre revalida (ETag): depois de um deploy, ninguém fica com a tela antiga em cache."""
+
+    def file_response(self, *args, **kwargs):
+        resp = super().file_response(*args, **kwargs)
+        resp.headers["Cache-Control"] = "no-cache"
+        return resp
+
+
+app.mount("/static", _Estaticos(directory=WEB), name="static")
 
 
 @app.get("/")

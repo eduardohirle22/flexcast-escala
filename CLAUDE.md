@@ -20,7 +20,7 @@ Preto #111111, Montserrat/Poppins/Inter embutidas; tokens em `web/css/app.css`, 
 ## Estrutura
 - `app/main.py` — rotas `/auth/*` (OIDC), `/api/...`, `/health`, front-end; ciclo de leitura do Conexa.
 - `app/conexa.py` — operações do gwapi → tabela de agendamentos (cancelamentos, mudanças, truncamento por maxRows).
-- `app/escala.py` — disponibilidade e distribuição automática. `app/db.py` — modelos. `app/ajustes.py` — configs não secretas.
+- `app/escala.py` — disponibilidade, turnos de revezamento (`turnos`, `podar_turnos`) e distribuição automática por turno. `app/db.py` — modelos. `app/ajustes.py` — configs não secretas.
 - `web/js/app.js` — telas Agenda, Minha escala, Disponibilidade, Equipe, Configurações.
 - `tests/` — `mock_keycloak.py`, `mock_gwapi.py` (confere HMAC), `test_app.py`, `demo_local.py`.
 

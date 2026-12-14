@@ -405,7 +405,7 @@ async function telaMinha() {
           ${(a.meus_turnos || []).filter(t => t.total > 1).map(t => `<div class="turno-meu">
             <b>Seu turno: ${t.indice} de ${t.total} · ${hm(t.inicio)}–${hm(t.fim)}</b>
             ${t.recebe_de ? `<span>recebe de ${esc(t.recebe_de)} às ${hm(t.inicio)}</span>` : '<span>abre o estúdio</span>'}
-            ${t.passa_para ? `<span>passa para ${esc(t.passa_para)} às ${hm(t.fim)}</span>` : '<span>fecha o estúdio</span>'}
+            ${t.passa_para ? `<span>passa para ${esc(t.passa_para)} às ${hm(t.passa_as || t.fim)}</span>` : '<span>fecha o estúdio</span>'}
           </div>`).join('')}
           ${a.nota_chefe ? `<div class="det" style="color:var(--yellow)">Chefe: ${esc(a.nota_chefe)}</div>` : ''}
           ${descricaoHtml(a)}

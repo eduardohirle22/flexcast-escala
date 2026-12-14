@@ -5,6 +5,7 @@
 | Token da API do Conexa (`CONEXA_TOKEN`) e endereço `https://SUBDOMINIO.conexa.app/index.php/api/v2` | Eduardo (admin do Conexa) | fonte em uso agora (ADR-006) |
 | Ciência do desvio do runbook §7.1 (Conexa direto) | Alexandre | voltar para o gwapi quando o grant sair |
 | Grant no gwapi (HML) + chave HMAC do cliente `flexcast-escala` | operador do gwapi (Alexandre) | enviar `docs/solicitacao-gwapi.md`; se `conexa.agendamentos_por_dia` servir, ajustar `GWAPI_OP_RESERVAS` |
+| Ciência de que o app guarda a descrição da reserva com e-mails/telefones de clientes (ADR-008) | Alexandre | visível só para chefes e o operador escalado; nada em log/histórico |
 | Ciência do login próprio do app em vez do BR Conecta (ADR-007) | Alexandre | Keycloak só se/quando quiserem voltar (`AUTH_MODO=keycloak`) |
 | Client `flexcast-escala-hml`, roles e grupos no Keycloak | admin do Keycloak | **opcional** enquanto `AUTH_MODO=local`; `docs/keycloak.md` |
 | Banco `escala_hml`/`escala` no PG18 | admin do Postgres | `docs/implantacao.md` §1 |

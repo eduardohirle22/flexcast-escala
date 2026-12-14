@@ -7,14 +7,19 @@ Agenda dos estúdios (puxada do Conexa) e escala dos operadores — passo 8 do M
 
 1. **Conexa → app**: a cada 10 min (configurável) o app lê as reservas dos estúdios (Studio MesaCast,
    HexaCast, Flex e Sala Panorama) de hoje até +14 dias. Novas, alteradas, canceladas e removidas são
-   registradas no histórico. `TIPO:` e `PESSOAS:` das observações da reserva viram etiquetas.
+   registradas no histórico. `TIPO:` e `PESSOAS:` das observações da reserva viram etiquetas, e a
+   **descrição inteira** (briefing, e-mails e telefones para envio) aparece aberta no card — para os chefes e
+   para o operador escalado naquela gravação (ADR-008). Reservas "somente o espaço" e bloqueios de
+   "ausência da equipe" não recebem operador (o chefe pode forçar).
 2. **Operadores** informam a disponibilidade: semana padrão + folgas/exceções por dia (pelo celular).
 3. **Distribuição**: o app sugere quem opera cada gravação, respeitando:
    - disponibilidade de (início − 30 min de preparação) até (fim + 30 min de pós-gravação);
    - sem sobreposição com outra gravação do mesmo operador;
    - nível do operador ≥ nível exigido (Live, Transmissão, Vertical = nível 2; Externa = 3 — configurável);
    - preferência por quem já está no mesmo estúdio logo antes/depois, depois quem tem menos horas no dia,
-     nível mais próximo do exigido (guarda os seniores) e menos horas na semana.
+     nível mais próximo do exigido (guarda os seniores) e menos horas na semana;
+   - **revezamento**: reserva com mais de 4 h vira turnos de tamanho parecido, com 15 min de passagem, cada um
+     com seu operador, e ninguém pega dois turnos seguidos (ADR-009; Configurações → Revezamento em turnos).
 4. **Operador chefe** confere a agenda do dia, troca quem quiser (o app mostra por que alguém não serve)
    e confirma. Modo "automático" (Configurações) confirma direto, sem passar pelo chefe.
 5. **Operador** vê "Minha escala" e toca em "Estou ciente". O chefe vê quem já viu e pode mandar
