@@ -387,6 +387,7 @@ function cardAgendamento(a) {
         <label class="row">Nível exigido <select data-campo="nivel_exigido">${[1, 2, 3].map(n => `<option ${n === a.nivel_exigido ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
         <label class="row">Operadores <select data-campo="operadores_necessarios">${[1, 2, 3, 4].map(n => `<option ${n === a.operadores_necessarios ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
       </div>
+      <p class="small muted" style="margin:6px 0 0">Nível exigido: 1 = qualquer operador · 2 = pleno ou sênior · 3 = só sênior.</p>
       <div class="field" style="margin-top:8px"><label>Nota do admin (o operador vê)</label>
         <textarea data-campo="nota_chefe" rows="2" style="width:100%">${esc(a.nota_chefe)}</textarea></div>
       ${a.origem === 'manual' ? '<button class="btn danger sm" data-acao="apagar">Apagar gravação</button>' : ''}
@@ -651,7 +652,7 @@ async function telaEquipe() {
           ${LOCAL() ? `<button class="btn ghost sm" data-senha="${p.id}">${p.login ? 'Senha' : 'Criar login'}</button>` : ''}</td></tr>`).join('')}
     </table></div>
     <p class="small muted"><b>Fila:</b> na sugestão automática, o 1º recebe as gravações que puder; o seguinte só o que o anterior não pode, e assim por diante. Ninguém recebe sozinho além do teto de horas do dia (Configurações): sem ninguém livre, a gravação fica “falta operador” para você decidir. Admins que também operam vêm sempre depois de todos os operadores.</p>
-    <p class="small muted">O nível define quais gravações a pessoa recebe na sugestão automática (lives e transmissões pedem nível 2 por padrão — ajuste em Configurações).</p>`;
+    <p class="small muted">O nível define quais gravações a pessoa recebe na divisão automática: <b>1 · iniciante</b> só as comuns, <b>2 · pleno</b> também lives, transmissões e verticais, <b>3 · sênior</b> todas, inclusive externas (regras em Configurações → Nível mínimo por palavra). Toque em Editar para ver a explicação de cada nível.</p>`;
   const achar = id => lista.find(p => p.id === +id);
   $app.querySelectorAll('[data-ed]').forEach(b => b.onclick = () => formPessoa(achar(b.dataset.ed)));
   $app.querySelectorAll('[data-senha]').forEach(b => b.onclick = () => formRedefinirSenha(achar(b.dataset.senha)));
@@ -668,6 +669,39 @@ async function telaEquipe() {
 
 const opcoesNivel = sel => [1, 2, 3].map(n => `<option value="${n}" ${n === sel ? 'selected' : ''}>${NIVEIS[n]}</option>`).join('');
 
+// O que cada nível significa, a partir das regras de Configurações ("Nível mínimo por palavra")
+const NOME_PALAVRA = { live: 'Live', transmiss: 'Transmissão', vertical: 'Vertical', externa: 'Externa' };
+const REGRAS_NIVEL_PADRAO = { live: 2, transmiss: 2, vertical: 2, externa: 3 };
+let regrasNivelCache = null;
+async function regrasNivel() {
+  if (!regrasNivelCache) {
+    try { regrasNivelCache = JSON.parse((await api('GET', '/api/config')).niveis_por_tipo || '{}'); } catch { return REGRAS_NIVEL_PADRAO; }
+  }
+  return regrasNivelCache;
+}
+function textosNiveis(regras) {
+  const por = { 2: [], 3: [] };
+  for (const [palavra, n] of Object.entries(regras || {})) {
+    if (+n === 2 || +n === 3) por[+n].push(NOME_PALAVRA[palavra.toLowerCase()] || palavra);
+  }
+  return {
+    1: 'Gravações comuns: tudo o que não pede nível maior (podcast, vídeo gravado, aula…).',
+    2: `Tudo do nível 1${por[2].length ? ` e também ${por[2].join(', ')}` : ''}.`,
+    3: `Todas as gravações${por[3].length ? `, inclusive ${por[3].join(', ')}` : ''}. Fica guardado para as mais difíceis.`,
+  };
+}
+// Lista os três níveis embaixo do <select name="nivel"> e destaca o escolhido
+async function ligarAjudaNivel(raiz) {
+  const sel = raiz.querySelector('select[name="nivel"]'), caixa = raiz.querySelector('[data-ajuda-nivel]');
+  if (!sel || !caixa) return;
+  const textos = textosNiveis(await regrasNivel());
+  const desenhar = () => {
+    caixa.innerHTML = [1, 2, 3].map(n => `<li class="${n === +sel.value ? 'atual' : ''}"><b>${NIVEIS[n]}</b> — ${esc(textos[n])}</li>`).join('');
+  };
+  sel.addEventListener('change', desenhar);
+  desenhar();
+}
+
 function formNovaPessoa() {
   modal(`<h2>Nova pessoa</h2>
     <form id="fn" autocomplete="off">
@@ -679,11 +713,13 @@ function formNovaPessoa() {
       <div class="field"><label>Papel</label><select name="papel">
         <option value="operador">Operador — vê a própria escala e a disponibilidade</option>
         <option value="chefe">Admin — monta a escala e cadastra a equipe</option></select></div>
-      <div class="field"><label>Nível</label><select name="nivel">${opcoesNivel(1)}</select></div>
+      <div class="field"><label>Nível</label><select name="nivel">${opcoesNivel(1)}</select>
+        <ul class="niveis-ajuda" data-ajuda-nivel></ul></div>
       <div class="field"><label>WhatsApp (com DDD)</label><input name="telefone" placeholder="62 99999-0000"></div>
       <div class="row"><span class="grow"></span><button type="button" class="btn ghost" id="cancelar">Cancelar</button><button class="btn">Cadastrar</button></div>
     </form>`, (m, fechar) => {
     ligarVerSenha(m);
+    ligarAjudaNivel(m);
     const f = m.querySelector('#fn');
     f.nome.oninput = () => { if (!f.login.dataset.mexeu) f.login.value = sugerirLogin(f.nome.value); };
     f.login.oninput = () => { f.login.dataset.mexeu = '1'; f.login.value = f.login.value.toLowerCase(); };
@@ -739,11 +775,13 @@ function formPessoa(p) {
         <option value="operador" ${p.papel === 'operador' ? 'selected' : ''}>Operador</option>
         <option value="chefe" ${p.papel === 'chefe' ? 'selected' : ''}>Admin</option></select></div>` : ''}
       <div class="field"><label>WhatsApp (com DDD)</label><input name="telefone" value="${esc(p.telefone)}" placeholder="62 99999-0000"></div>
-      <div class="field"><label>Nível</label><select name="nivel">${opcoesNivel(p.nivel)}</select></div>
+      <div class="field"><label>Nível</label><select name="nivel">${opcoesNivel(p.nivel)}</select>
+        <ul class="niveis-ajuda" data-ajuda-nivel></ul></div>
       <div class="field"><label><input type="checkbox" name="opera" ${p.opera ? 'checked' : ''}> Entra na escala (opera gravações)</label></div>
       <div class="field"><label><input type="checkbox" name="ativo" ${p.ativo ? 'checked' : ''} ${p.id === eu.id ? 'disabled' : ''}> Ativo (desmarque para tirar o acesso a este app)</label></div>
       <div class="row"><span class="grow"></span><button type="button" class="btn ghost" id="cancelar">Cancelar</button><button class="btn">Salvar</button></div>
     </form>`, (m, fechar) => {
+    ligarAjudaNivel(m);
     m.querySelector('#cancelar').onclick = fechar;
     m.querySelector('#fp').onsubmit = async e => {
       e.preventDefault();
@@ -847,7 +885,7 @@ async function telaConfig() {
       if (!el.name) continue;
       corpo[el.name] = el.type === 'checkbox' ? (el.checked ? '1' : '0') : el.value;
     }
-    if (await tentar(() => api('PUT', '/api/config', corpo))) { toast('Configurações salvas.'); telaConfig(); }
+    if (await tentar(() => api('PUT', '/api/config', corpo))) { regrasNivelCache = null; toast('Configurações salvas.'); telaConfig(); }
   };
 }
 

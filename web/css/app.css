@@ -451,3 +451,10 @@ td.fila .btn.sm { padding: 2px 8px; }
 .painel td.cli .small { font-weight: 400; }
 .aviso-mudanca.imprevisto { background: var(--error-bg); border-color: rgba(239,91,95,.45); border-left-color: var(--error); }
 .aviso-mudanca.imprevisto b { color: var(--error); }
+
+/* explicação dos níveis embaixo do campo Nível (Equipe) */
+.niveis-ajuda { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; }
+.niveis-ajuda li { font-size: 12px; line-height: 1.45; color: var(--text-muted); padding: 4px 8px; border-left: 2px solid transparent; border-radius: 4px; }
+.niveis-ajuda li b { color: var(--text-muted); font-weight: 600; }
+.niveis-ajuda li.atual { color: var(--text-body); border-left-color: var(--green); background: rgba(33,161,121,.08); }
+.niveis-ajuda li.atual b { color: var(--ink-900); }
