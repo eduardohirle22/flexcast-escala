@@ -51,3 +51,11 @@ Reserva mais longa que `turno_max_horas` (4 h) vira turnos de tamanho parecido, 
 (15 min) para a passagem; cada turno tem seu operador e ninguém pega dois turnos seguidos (eles se sobrepõem).
 Preparação só antes do 1º turno; pós-gravação só depois do último. 0 desliga. Reservas cuja descrição diz "somente o
 espaço" (só aluguel) ou "ausência da equipe" (bloqueio) não recebem operador; o chefe pode forçar.
+
+## ADR-010 · "Chefe" vira "Admin"; fila de prioridade com teto; avisos de mudança (14/12/2026)
+Pedido do Eduardo. Nas telas, mensagens e documentos o papel se chama **Admin**; internamente o valor continua
+`chefe` (banco, API, roles `escala:chefe` do Keycloak), para não quebrar a ligação com o Keycloak.
+Distribuição: entre os aptos, quem fica dentro do teto de horas do dia (`teto_horas_dia`, padrão 8 h) vem primeiro, na
+ordem da fila definida pelo admin em Equipe; quem passaria do teto só entra se ninguém dentro do teto puder.
+Mudança de horário, estúdio, descrição ou cancelamento de uma reserva escalada gera aviso no card do operador e
+volta a pedir o "Estou ciente". Ver docs/superpowers/specs/2026-12-14-prioridade-avisos-admin-design.md.

@@ -303,5 +303,5 @@ def usuario_atual(request: Request) -> Usuario:
 
 def so_chefe(u: Usuario = Depends(usuario_atual)) -> Usuario:
     if u.papel != "chefe":
-        raise HTTPException(403, "Só o operador chefe/gestão pode fazer isso.")
+        raise HTTPException(403, "Só o admin pode fazer isso.")
     return u

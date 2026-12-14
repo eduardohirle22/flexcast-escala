@@ -8,9 +8,9 @@ Agenda dos estúdios (puxada do Conexa) e escala dos operadores — passo 8 do M
 1. **Conexa → app**: a cada 10 min (configurável) o app lê as reservas dos estúdios (Studio MesaCast,
    HexaCast, Flex e Sala Panorama) de hoje até +14 dias. Novas, alteradas, canceladas e removidas são
    registradas no histórico. `TIPO:` e `PESSOAS:` das observações da reserva viram etiquetas, e a
-   **descrição inteira** (briefing, e-mails e telefones para envio) aparece aberta no card — para os chefes e
+   **descrição inteira** (briefing, e-mails e telefones para envio) aparece aberta no card — para os admins e
    para o operador escalado naquela gravação (ADR-008). Reservas "somente o espaço" e bloqueios de
-   "ausência da equipe" não recebem operador (o chefe pode forçar).
+   "ausência da equipe" não recebem operador (o admin pode forçar).
 2. **Operadores** informam a disponibilidade: semana padrão + folgas/exceções por dia (pelo celular).
 3. **Distribuição**: o app sugere quem opera cada gravação, respeitando:
    - disponibilidade de (início − 30 min de preparação) até (fim + 30 min de pós-gravação);
@@ -20,9 +20,9 @@ Agenda dos estúdios (puxada do Conexa) e escala dos operadores — passo 8 do M
      nível mais próximo do exigido (guarda os seniores) e menos horas na semana;
    - **revezamento**: reserva com mais de 4 h vira turnos de tamanho parecido, com 15 min de passagem, cada um
      com seu operador, e ninguém pega dois turnos seguidos (ADR-009; Configurações → Revezamento em turnos).
-4. **Operador chefe** confere a agenda do dia, troca quem quiser (o app mostra por que alguém não serve)
-   e confirma. Modo "automático" (Configurações) confirma direto, sem passar pelo chefe.
-5. **Operador** vê "Minha escala" e toca em "Estou ciente". O chefe vê quem já viu e pode mandar
+4. **Admin** confere a agenda do dia, troca quem quiser (o app mostra por que alguém não serve)
+   e confirma. Modo "automático" (Configurações) confirma direto, sem passar pelo admin.
+5. **Operador** vê "Minha escala" e toca em "Estou ciente". O admin vê quem já viu e pode mandar
    lembrete pelo WhatsApp (link pronto com a mensagem).
 
 Gravações fora do Conexa (eventos do prédio, demandas internas, externas) são lançadas à mão na Agenda.
@@ -32,7 +32,7 @@ Gravações fora do Conexa (eventos do prédio, demandas internas, externas) sã
 - **Dados do Conexa pelo gwapi** (HMAC-SHA256, operações nomeadas), módulo `app/gwapi.py`; pedido de acesso em
   [docs/solicitacao-gwapi.md](docs/solicitacao-gwapi.md). Enquanto o grant não sai, o app lê **direto da API v2 do
   Conexa** com token (`CONEXA_FONTE=api`, `app/conexa_api.py`) — desvio registrado no ADR-006.
-- **Login e senha por pessoa** (`AUTH_MODO=local`, ADR-007): o chefe cadastra operadores e chefes em Equipe,
+- **Login e senha por pessoa** (`AUTH_MODO=local`, ADR-007): o admin cadastra operadores e admins em Equipe,
   define a senha inicial e pode redefinir; cada um troca a própria em "Minha senha". Senhas só em hash PBKDF2.
   Alternativa pronta: Keycloak/BR Conecta (`AUTH_MODO=keycloak`, [docs/keycloak.md](docs/keycloak.md)).
 - **Hospedagem no appstack** (Docker, Caddy próprio, HAProxy com TLS, banco próprio no PG18 central), só VPN/LAN.
@@ -49,7 +49,7 @@ py -3.11 -m venv .venv
 .venv\Scripts\python.exe tests\demo_local.py
 ```
 
-Abra http://localhost:8030 e entre com o chefe de demonstração (`DEMO_CHEFE_LOGIN`/`DEMO_CHEFE_SENHA` em
+Abra http://localhost:8030 e entre com o admin de demonstração (`DEMO_CHEFE_LOGIN`/`DEMO_CHEFE_SENHA` (admin) em
 `tests/demo_local.py`, só para a demo local). Com `DEMO_AUTH=keycloak`, a demo usa o Keycloak simulado. O gwapi simulado confere a
 assinatura HMAC como o real e devolve reservas de exemplo. Dados da demo em `data-demo/`.
 

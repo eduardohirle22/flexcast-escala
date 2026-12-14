@@ -23,15 +23,15 @@ Incluir no `pg_dump` diário.
 
 ## 3. Login — decisão para sua ciência
 Por decisão minha, cada pessoa entra com **login e senha do próprio app** (`AUTH_MODO=local`, ADR-007): eu, como
-chefe, cadastro a equipe e redefino senhas. Senhas só em hash PBKDF2, limite de tentativas, sessões no servidor.
-O primeiro chefe vem de `ADMIN_LOGIN`/`ADMIN_SENHA` no `.env.hml` (apagar a senha de lá depois do primeiro acesso).
+admin, cadastro a equipe e redefino senhas. Senhas só em hash PBKDF2, limite de tentativas, sessões no servidor.
+O primeiro admin vem de `ADMIN_LOGIN`/`ADMIN_SENHA` no `.env.hml` (apagar a senha de lá depois do primeiro acesso).
 **Não é preciso criar client no Keycloak agora.** Se um dia quisermos o BR Conecta, é só configurar:
 
 ### Keycloak (opcional — authhml, realm `brconnecta`)
 - Client **confidencial** `flexcast-escala-hml`, Standard flow, PKCE S256.
 - Redirect URI: `https://escala-hml.broffices.com.br/auth/callback`. Post-logout: `https://escala-hml.broffices.com.br/`.
 - Roles do client: `escala:chefe` e `escala:operador`, com o mapper de client roles no access token.
-- Grupos: `/flexcast/chefes-operacao` → `escala:chefe`; `/flexcast/operadores` → `escala:operador`.
+- Grupos: `/flexcast/admins-operacao` → `escala:chefe`; `/flexcast/operadores` → `escala:operador`.
 - O client secret vai só para o `.env.hml`. Detalhes em `docs/keycloak.md`.
 
 ## 4. Deploy no appstack

@@ -1,7 +1,7 @@
 """Demonstração local, sem VPN: sobe o Keycloak simulado (8021), o gwapi simulado (8020) e o app (8030).
 Dados ficam em data-demo/ (ignorado pelo git). Abra http://localhost:8030.
 
-Login local (padrão): entre com o chefe de demonstração abaixo (DEMO_CHEFE_*) e cadastre a equipe em Equipe.
+Login local (padrão): entre com o admin de demonstração abaixo (DEMO_CHEFE_*) e cadastre a equipe em Equipe.
 Para ver o login pelo Keycloak simulado: defina DEMO_AUTH=keycloak antes de rodar.
 
     .venv\\Scripts\\python.exe tests\\demo_local.py
@@ -13,7 +13,7 @@ from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent.parent
 # credenciais SÓ da demonstração local (DEV, banco em data-demo/); nunca use em HML/PROD
-DEMO_CHEFE_LOGIN, DEMO_CHEFE_SENHA = "chefe", "demo-chefe-2026"
+DEMO_CHEFE_LOGIN, DEMO_CHEFE_SENHA = "admin", "demo-admin-2026"
 os.environ.update(
     AUTH_MODO=os.environ.get("DEMO_AUTH", "local"), ADMIN_LOGIN=DEMO_CHEFE_LOGIN, ADMIN_SENHA=DEMO_CHEFE_SENHA,
     ADMIN_NOME="Chefe Demonstração", ENVIRONMENT="DEV", SYNC_DESLIGADO="1", ESCALA_DATA_DIR=str(RAIZ / "data-demo"), APP_URL="http://localhost:8030",

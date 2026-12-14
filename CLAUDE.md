@@ -10,7 +10,7 @@ Preto #111111, Montserrat/Poppins/Inter embutidas; tokens em `web/css/app.css`, 
 - Fonte alternativa `CONEXA_FONTE=api` (`app/conexa_api.py`, token no env) em uso até o grant do gwapi (ADR-006).
   As duas fontes devolvem linhas no mesmo formato; mudanças na leitura precisam passar nas duas.
 - Login (`app/auth.py`, `AUTH_MODO`): `local` (padrão, ADR-007) = login e senha por pessoa, hash PBKDF2, limite de
-  tentativas, chefe cadastra/redefine; `keycloak` = code + PKCE S256. Sessão no servidor, deny-by-default.
+  tentativas, admin cadastra/redefine; `keycloak` = code + PKCE S256. Sessão no servidor, deny-by-default.
   Nunca guardar nem registrar senha em texto; trocar/redefinir senha encerra as outras sessões.
 - Segredos só em env (hex). Em `ENVIRONMENT=HML|PROD` o app aborta se faltar algum (`app/config.py`).
 - Deploy: `docker-compose.yml` + `deploy/Caddyfile` + `deploy.sh --env-file .env.hml|.env.prod` no appstack.

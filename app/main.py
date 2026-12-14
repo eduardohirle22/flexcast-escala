@@ -614,7 +614,7 @@ async def editar_usuario(uid: int, dados: EdicaoUsuario, u: Usuario = Depends(so
         if (dados.papel is not None or dados.nome is not None) and AUTH_MODO != "local":
             raise HTTPException(400, "Com o BR Conecta, nome e papel vêm do Keycloak.")
         if uid == u.id and dados.papel == "operador":
-            raise HTTPException(400, "Você não pode tirar o próprio papel de chefe.")
+            raise HTTPException(400, "Você não pode tirar o próprio papel de admin.")
         for k, v in dados.model_dump(exclude_none=True).items():
             setattr(alvo, k, v)
         s.add(Historico(usuario_id=u.id, texto=f"{u.nome} ajustou {alvo.nome}: "

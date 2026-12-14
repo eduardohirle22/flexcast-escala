@@ -94,7 +94,7 @@ function mostrarLogin() {
       <div class="erro" id="l-erro" role="alert"></div>
       <button class="btn">Entrar</button>
     </form>
-    <p class="small muted" style="margin-top:16px">Esqueceu a senha? Peça ao chefe da operação para redefinir.</p></div>`;
+    <p class="small muted" style="margin-top:16px">Esqueceu a senha? Peça ao admin da operação para redefinir.</p></div>`;
   ligarVerSenha($app);
   const f = $app.querySelector('#fl');
   f.onsubmit = async e => {
@@ -302,7 +302,7 @@ function cardAgendamento(a) {
         <label class="row">Nível exigido <select data-campo="nivel_exigido">${[1, 2, 3].map(n => `<option ${n === a.nivel_exigido ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
         <label class="row">Operadores <select data-campo="operadores_necessarios">${[1, 2, 3, 4].map(n => `<option ${n === a.operadores_necessarios ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
       </div>
-      <div class="field" style="margin-top:8px"><label>Nota do chefe (o operador vê)</label>
+      <div class="field" style="margin-top:8px"><label>Nota do admin (o operador vê)</label>
         <textarea data-campo="nota_chefe" rows="2" style="width:100%">${esc(a.nota_chefe)}</textarea></div>
       ${a.origem === 'manual' ? '<button class="btn danger sm" data-acao="apagar">Apagar gravação</button>' : ''}
     </details>
@@ -387,7 +387,7 @@ async function telaMinha() {
   const porDia = {};
   d.agendamentos.forEach(a => (porDia[a.inicio.slice(0, 10)] ||= []).push(a));
   $app.innerHTML = `<h1>Minha escala</h1>
-    <p class="muted small">Gravações confirmadas para você nas próximas 3 semanas. Toque em “Estou ciente” para avisar o chefe que viu.</p>
+    <p class="muted small">Gravações confirmadas para você nas próximas 3 semanas. Toque em “Estou ciente” para avisar o admin que viu.</p>
     ${Object.keys(porDia).length ? Object.entries(porDia).map(([dia, ags]) => `
       <div class="dia-titulo">${esc(dataLonga(dia))}${dia === hojeISO() ? ' · hoje' : ''}</div>
       ${ags.map(a => {
@@ -407,7 +407,7 @@ async function telaMinha() {
             ${t.recebe_de ? `<span>recebe de ${esc(t.recebe_de)} às ${hm(t.inicio)}</span>` : '<span>abre o estúdio</span>'}
             ${t.passa_para ? `<span>passa para ${esc(t.passa_para)} às ${hm(t.passa_as || t.fim)}</span>` : '<span>fecha o estúdio</span>'}
           </div>`).join('')}
-          ${a.nota_chefe ? `<div class="det" style="color:var(--yellow)">Chefe: ${esc(a.nota_chefe)}</div>` : ''}
+          ${a.nota_chefe ? `<div class="det" style="color:var(--yellow)">Admin: ${esc(a.nota_chefe)}</div>` : ''}
           ${descricaoHtml(a)}
           ${a.cancelado ? '' : `<div class="row" style="margin-top:10px">${minha && minha.ciente
             ? '<span class="chip g">✓ ciente</span>' : `<button class="btn sm" data-ciente="${a.id}">Estou ciente</button>`}</div>`}
@@ -522,8 +522,8 @@ async function telaEquipe() {
   const lista = await tentar(() => api('GET', '/api/usuarios'));
   if (!lista) return;
   const nota = LOCAL()
-    ? 'Cadastre cada pessoa com um login e uma senha inicial e passe para ela pessoalmente. Ela pode trocar a senha em “Minha senha”; se esquecer, use “Senha” para definir outra. Chefes também têm login próprio.'
-    : 'Para incluir alguém, coloque a pessoa no grupo do app no Keycloak (BR Conecta): ela aparece aqui no primeiro login. Chefe ou operador também é definido lá.';
+    ? 'Cadastre cada pessoa com um login e uma senha inicial e passe para ela pessoalmente. Ela pode trocar a senha em “Minha senha”; se esquecer, use “Senha” para definir outra. Admins também têm login próprio.'
+    : 'Para incluir alguém, coloque a pessoa no grupo do app no Keycloak (BR Conecta): ela aparece aqui no primeiro login. Admin ou operador também é definido lá.';
   $app.innerHTML = `
     <div class="toolbar"><h1>Equipe</h1><span class="grow"></span>${LOCAL() ? '<button class="btn" id="nova">+ Nova pessoa</button>' : ''}</div>
     <div class="note">${nota}</div>
@@ -533,7 +533,7 @@ async function telaEquipe() {
         <td><b>${esc(p.nome)}</b>${p.id === eu.id ? ' <span class="small muted">(você)</span>' : ''}</td>
         <td class="mono">${LOCAL() ? (esc(p.login) || '<span class="muted">sem login</span>') : esc(p.email)}</td>
         <td>${esc(p.telefone) || '<span class="muted">—</span>'}</td>
-        <td>${p.nivel}</td><td>${p.papel === 'chefe' ? '<span class="chip g">Chefe</span>' : 'Operador'}</td>
+        <td>${p.nivel}</td><td>${p.papel === 'chefe' ? '<span class="chip g">Admin</span>' : 'Operador'}</td>
         <td>${p.opera ? 'sim' : 'não'}</td>
         <td><span class="chip ${p.ativo ? 'g' : 'r'}">${p.ativo ? 'Ativo' : 'Desativado'}</span></td>
         <td class="acoes"><button class="btn ghost sm" data-ed="${p.id}">Editar</button>
@@ -558,7 +558,7 @@ function formNovaPessoa() {
       ${campoSenha('senha', 'Senha inicial (mínimo 8 caracteres)')}
       <div class="field"><label>Papel</label><select name="papel">
         <option value="operador">Operador — vê a própria escala e a disponibilidade</option>
-        <option value="chefe">Chefe — monta a escala e cadastra a equipe</option></select></div>
+        <option value="chefe">Admin — monta a escala e cadastra a equipe</option></select></div>
       <div class="field"><label>Nível</label><select name="nivel">${opcoesNivel(1)}</select></div>
       <div class="field"><label>WhatsApp (com DDD)</label><input name="telefone" placeholder="62 99999-0000"></div>
       <div class="row"><span class="grow"></span><button type="button" class="btn ghost" id="cancelar">Cancelar</button><button class="btn">Cadastrar</button></div>
@@ -612,12 +612,12 @@ function formPessoa(p) {
   modal(`
     <h2>${esc(p.nome)}</h2>
     ${LOCAL() ? `<p class="small muted" style="margin-top:-8px">login <span class="mono">${esc(p.login) || '—'}</span></p>`
-    : `<p class="small muted" style="margin-top:-8px">${esc(p.email)} · ${p.papel === 'chefe' ? 'Chefe' : 'Operador'} (definido no Keycloak)</p>`}
+    : `<p class="small muted" style="margin-top:-8px">${esc(p.email)} · ${p.papel === 'chefe' ? 'Admin' : 'Operador'} (definido no Keycloak)</p>`}
     <form id="fp">
       ${LOCAL() ? `<div class="field"><label>Nome</label><input name="nome" value="${esc(p.nome)}" required maxlength="120"></div>
       <div class="field"><label>Papel</label><select name="papel" ${p.id === eu.id ? 'disabled' : ''}>
         <option value="operador" ${p.papel === 'operador' ? 'selected' : ''}>Operador</option>
-        <option value="chefe" ${p.papel === 'chefe' ? 'selected' : ''}>Chefe</option></select></div>` : ''}
+        <option value="chefe" ${p.papel === 'chefe' ? 'selected' : ''}>Admin</option></select></div>` : ''}
       <div class="field"><label>WhatsApp (com DDD)</label><input name="telefone" value="${esc(p.telefone)}" placeholder="62 99999-0000"></div>
       <div class="field"><label>Nível</label><select name="nivel">${opcoesNivel(p.nivel)}</select></div>
       <div class="field"><label><input type="checkbox" name="opera" ${p.opera ? 'checked' : ''}> Entra na escala (opera gravações)</label></div>
@@ -676,7 +676,7 @@ async function telaConfig() {
       </div>
       <h3>Distribuição</h3>
       <div class="field"><label>Modo</label><select name="modo_distribuicao" style="width:100%">
-        <option value="sugestao" ${c.modo_distribuicao === 'sugestao' ? 'selected' : ''}>O app sugere, o chefe confirma</option>
+        <option value="sugestao" ${c.modo_distribuicao === 'sugestao' ? 'selected' : ''}>O app sugere, o admin confirma</option>
         <option value="automatico" ${c.modo_distribuicao === 'automatico' ? 'selected' : ''}>Automático (já entra confirmado)</option></select></div>
       <div class="field"><label><input type="checkbox" name="distribuir_ao_sincronizar" ${c.distribuir_ao_sincronizar === '1' ? 'checked' : ''}>
         Distribuir sozinho as gravações novas que chegarem do Conexa</label></div>
