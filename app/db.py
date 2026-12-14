@@ -48,6 +48,8 @@ class Usuario(Base):
     telefone: Mapped[str] = mapped_column(String(40), default="")
     ativo: Mapped[bool] = mapped_column(Boolean, default=True)
     criado_em: Mapped[datetime] = mapped_column(DateTime, default=agora)
+    # fila do admin: 1 = primeiro a receber gravações; quem entra vai para o fim
+    prioridade: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class DisponibilidadeSemanal(Base):
@@ -155,6 +157,13 @@ def criar_tabelas():
     _migrar()
 
 
+@event.listens_for(Usuario, "before_insert")
+def _fim_da_fila(_mapper, conexao, alvo):
+    if not alvo.prioridade:
+        from sqlalchemy import func, select as _select
+        alvo.prioridade = (conexao.execute(_select(func.max(Usuario.prioridade))).scalar() or 0) + 1
+
+
 def _migrar():
     """Migrações aditivas em bancos que já existiam (create_all não altera tabelas)."""
     from sqlalchemy import inspect, text
@@ -162,6 +171,9 @@ def _migrar():
     col_ag = {c["name"] for c in inspect(engine).get_columns("agendamentos")}
     col_at = {c["name"] for c in inspect(engine).get_columns("atribuicoes")}
     with engine.begin() as con:
+        if "prioridade" not in colunas:  # fila começa na ordem de cadastro
+            con.execute(text("ALTER TABLE usuarios ADD COLUMN prioridade INTEGER DEFAULT 0"))
+            con.execute(text("UPDATE usuarios SET prioridade = id"))
         if "turno" not in col_at:
             con.execute(text("ALTER TABLE atribuicoes ADD COLUMN turno INTEGER DEFAULT 1"))
         if "sem_operador_motivo" not in col_ag:

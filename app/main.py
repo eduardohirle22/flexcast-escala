@@ -81,7 +81,7 @@ async def cabecalhos(request: Request, call_next):
 def _usuario(u: Usuario) -> dict:
     return {"id": u.id, "nome": u.nome, "email": u.email, "papel": u.papel, "opera": u.opera,
             "nivel": u.nivel, "telefone": u.telefone, "ativo": u.ativo, "login": u.login or "",
-            "tem_senha": bool(u.senha_hash)}
+            "tem_senha": bool(u.senha_hash), "prioridade": u.prioridade or 0}
 
 
 def _agendamento(ag: Agendamento, sit: escala.Situacao | None = None, s=None) -> dict:
@@ -600,7 +600,27 @@ async def redefinir_senha(uid: int, dados: NovaSenha, u: Usuario = Depends(so_ch
 @app.get("/api/usuarios")
 async def listar_usuarios(u: Usuario = Depends(so_chefe)):
     with sessao() as s:
-        return [_usuario(x) for x in s.scalars(select(Usuario).order_by(Usuario.ativo.desc(), Usuario.nome))]
+        return [_usuario(x) for x in s.scalars(select(Usuario).order_by(
+            Usuario.ativo.desc(), Usuario.prioridade, Usuario.nome))]
+
+
+class OrdemFila(BaseModel):
+    ids: list[int]
+
+
+@app.put("/api/equipe/ordem")
+async def ordenar_fila(dados: OrdemFila, u: Usuario = Depends(so_chefe)):
+    """Fila de prioridade: os ids na ordem pedida; quem não veio na lista mantém a ordem relativa, depois."""
+    with sessao() as s:
+        todos = s.scalars(select(Usuario).order_by(Usuario.prioridade, Usuario.nome)).all()
+        por_id = {x.id: x for x in todos}
+        pedidos = [por_id[i] for i in dict.fromkeys(dados.ids) if i in por_id]
+        resto = [x for x in todos if x not in pedidos]
+        for pos, x in enumerate(pedidos + resto, start=1):
+            x.prioridade = pos
+        s.add(Historico(usuario_id=u.id, texto=f"{u.nome} reordenou a fila de prioridade: "
+                                               + ", ".join(x.nome for x in pedidos[:10])))
+        return [_usuario(x) for x in pedidos + resto]
 
 
 @app.patch("/api/usuarios/{uid}")
@@ -632,6 +652,14 @@ async def ver_config(u: Usuario = Depends(so_chefe)):
 async def gravar_config(dados: dict, u: Usuario = Depends(so_chefe)):
     if "modo_distribuicao" in dados and dados["modo_distribuicao"] not in ("sugestao", "automatico"):
         raise HTTPException(400, "Modo inválido.")
+    if "teto_horas_dia" in dados:
+        try:
+            teto = float(str(dados["teto_horas_dia"]).replace(",", "."))
+            if teto < 0 or 0 < teto < 1 or teto > 24:
+                raise ValueError
+        except ValueError:
+            raise HTTPException(400, "Teto de horas por dia: 0 (desliga) ou entre 1 e 24.")
+        dados["teto_horas_dia"] = f"{teto:g}"
     if "turno_max_horas" in dados:
         try:
             horas = float(str(dados["turno_max_horas"]).replace(",", "."))

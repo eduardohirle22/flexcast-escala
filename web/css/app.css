@@ -190,3 +190,6 @@ td.acoes, td.mono { white-space: nowrap; }
 .descricao .linha + .linha { margin-top: 2px; }
 .descricao b { color: var(--yellow, #FFD447); font-weight: 600; font-size: 12px; }
 .descricao a { color: var(--green, #21A179); }
+td.fila { white-space: nowrap; }
+td.fila b { display: inline-block; min-width: 26px; color: var(--green, #21A179); }
+td.fila .btn.sm { padding: 2px 7px; }

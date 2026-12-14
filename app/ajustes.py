@@ -24,6 +24,7 @@ PADROES: dict[str, str] = {
     "palavras_bloqueio": "ausência da equipe",
     # revezamento: reserva mais longa que isso vira turnos; os turnos se sobrepõem para a passagem
     "turno_max_horas": "4",
+    "teto_horas_dia": "8",  # acima disso no dia, a gravação vai para o próximo da fila (0 desliga)
     "turno_passagem_min": "15",
 }
 

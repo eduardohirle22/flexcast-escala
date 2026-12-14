@@ -521,6 +521,8 @@ async function telaEquipe() {
   $app.innerHTML = '<p class="muted">Carregando…</p>';
   const lista = await tentar(() => api('GET', '/api/usuarios'));
   if (!lista) return;
+  const naFila = p => p.ativo && p.opera;
+  const fila = lista.filter(naFila);  // já vem na ordem da fila
   const nota = LOCAL()
     ? 'Cadastre cada pessoa com um login e uma senha inicial e passe para ela pessoalmente. Ela pode trocar a senha em “Minha senha”; se esquecer, use “Senha” para definir outra. Admins também têm login próprio.'
     : 'Para incluir alguém, coloque a pessoa no grupo do app no Keycloak (BR Conecta): ela aparece aqui no primeiro login. Admin ou operador também é definido lá.';
@@ -528,8 +530,11 @@ async function telaEquipe() {
     <div class="toolbar"><h1>Equipe</h1><span class="grow"></span>${LOCAL() ? '<button class="btn" id="nova">+ Nova pessoa</button>' : ''}</div>
     <div class="note">${nota}</div>
     <div class="card tablewrap"><table>
-      <tr><th>Nome</th><th>${LOCAL() ? 'Login' : 'E-mail'}</th><th>WhatsApp</th><th>Nível</th><th>Papel</th><th>Na escala</th><th>Status</th><th></th></tr>
+      <tr><th title="Fila de prioridade: o 1º recebe primeiro">Fila</th><th>Nome</th><th>${LOCAL() ? 'Login' : 'E-mail'}</th><th>WhatsApp</th><th>Nível</th><th>Papel</th><th>Na escala</th><th>Status</th><th></th></tr>
       ${lista.map(p => `<tr class="${p.ativo ? '' : 'muted'}">
+        <td class="fila">${naFila(p) ? `<b>${fila.indexOf(p) + 1}º</b>
+          <button class="btn ghost sm" data-sobe="${p.id}" title="Subir na fila" ${fila.indexOf(p) === 0 ? 'disabled' : ''}>↑</button>
+          <button class="btn ghost sm" data-desce="${p.id}" title="Descer na fila" ${fila.indexOf(p) === fila.length - 1 ? 'disabled' : ''}>↓</button>` : '<span class="muted">—</span>'}</td>
         <td><b>${esc(p.nome)}</b>${p.id === eu.id ? ' <span class="small muted">(você)</span>' : ''}</td>
         <td class="mono">${LOCAL() ? (esc(p.login) || '<span class="muted">sem login</span>') : esc(p.email)}</td>
         <td>${esc(p.telefone) || '<span class="muted">—</span>'}</td>
@@ -539,11 +544,20 @@ async function telaEquipe() {
         <td class="acoes"><button class="btn ghost sm" data-ed="${p.id}">Editar</button>
           ${LOCAL() ? `<button class="btn ghost sm" data-senha="${p.id}">${p.login ? 'Senha' : 'Criar login'}</button>` : ''}</td></tr>`).join('')}
     </table></div>
+    <p class="small muted"><b>Fila:</b> na sugestão automática, o 1º recebe as gravações que puder; o seguinte só o que o anterior não pode, e assim por diante. Quem passaria do teto de horas do dia (Configurações) vai para o fim da fila naquele dia.</p>
     <p class="small muted">O nível define quais gravações a pessoa recebe na sugestão automática (lives e transmissões pedem nível 2 por padrão — ajuste em Configurações).</p>`;
   const achar = id => lista.find(p => p.id === +id);
   $app.querySelectorAll('[data-ed]').forEach(b => b.onclick = () => formPessoa(achar(b.dataset.ed)));
   $app.querySelectorAll('[data-senha]').forEach(b => b.onclick = () => formRedefinirSenha(achar(b.dataset.senha)));
   $app.querySelector('#nova')?.addEventListener('click', formNovaPessoa);
+  const mover = async (id, passo) => {
+    const ordem = fila.map(p => p.id), i = ordem.indexOf(+id), j = i + passo;
+    if (j < 0 || j >= ordem.length) return;
+    [ordem[i], ordem[j]] = [ordem[j], ordem[i]];
+    if (await tentar(() => api('PUT', '/api/equipe/ordem', { ids: ordem }))) telaEquipe();
+  };
+  $app.querySelectorAll('[data-sobe]').forEach(b => b.onclick = () => mover(b.dataset.sobe, -1));
+  $app.querySelectorAll('[data-desce]').forEach(b => b.onclick = () => mover(b.dataset.desce, 1));
 }
 
 const opcoesNivel = sel => [1, 2, 3].map(n => `<option value="${n}" ${n === sel ? 'selected' : ''}>${NIVEIS[n]}</option>`).join('');
@@ -689,6 +703,8 @@ async function telaConfig() {
         <div class="field"><label>Horas por turno (0 desliga)</label><input name="turno_max_horas" type="number" min="0" step="0.5" value="${esc(c.turno_max_horas)}"></div>
         <div class="field"><label>Passagem entre turnos (min)</label><input name="turno_passagem_min" type="number" min="0" value="${esc(c.turno_passagem_min)}"></div>
       </div>
+      <div class="field"><label>Teto de horas por pessoa no dia (0 desliga)</label><input name="teto_horas_dia" type="number" min="0" max="24" step="0.5" value="${esc(c.teto_horas_dia)}"></div>
+      <p class="small muted">Acima do teto, a gravação vai para o próximo da fila (Equipe). Só passa do teto se ninguém mais puder.</p>
       <p class="small muted">Reserva mais longa que isso é dividida em turnos de tamanho parecido, cada um com um operador. Ninguém pega dois turnos seguidos.</p>
       <h3>Reservas sem operador</h3>
       <div class="field"><label>Palavras na descrição que indicam “só espaço” (separadas por vírgula)</label>

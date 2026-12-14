@@ -213,12 +213,20 @@ def necessarios(ag: Agendamento) -> int:
 def candidatos(sit: Situacao, ag: Agendamento, t: Turno | None = None) -> list[dict]:
     """Todos os operadores com a indicação de aptidão e a ordem de preferência (para um turno)."""
     t = t or turnos(ag)[0]
+    teto = int(float(ajustes.ler("teto_horas_dia") or 0) * 60)
+    dur = int((t.fim - t.inicio).total_seconds() // 60)
     out = []
     for op in sit.operadores:
         motivo = sit.motivo_inapto(op, ag, t)
-        chave = (not sit.emendado(op.id, ag, t), sit.minutos_dia(op.id), abs(op.nivel - ag.nivel_exigido),
-                 sit.minutos_semana.get(op.id, 0), op.nome)
-        out.append({"op": op, "apto": motivo is None, "motivo": motivo or "", "chave": chave})
+        acima = bool(teto) and sit.minutos_dia(op.id) + dur > teto
+        # fila do admin manda; quem passaria do teto do dia só entra se ninguém dentro do teto puder
+        chave = (acima, op.prioridade or 0, not sit.emendado(op.id, ag, t), sit.minutos_dia(op.id),
+                 abs(op.nivel - ag.nivel_exigido), sit.minutos_semana.get(op.id, 0), op.nome)
+        if motivo is None and acima:
+            aviso = f"acima do teto de {teto / 60:g} h no dia"
+        else:
+            aviso = motivo or ""
+        out.append({"op": op, "apto": motivo is None, "motivo": aviso, "chave": chave})
     out.sort(key=lambda c: (not c["apto"], c["chave"]))
     return out
 
