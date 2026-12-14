@@ -1,8 +1,9 @@
 # Pedido de implantação — FlexCast Escala
 
 Alexandre, preciso da sua ajuda para colocar no ar, em **homologação**, o FlexCast Escala: agenda dos estúdios
-(lida do Conexa) e escala dos operadores. Ele segue o runbook: Docker no appstack com Caddy próprio, login pelo
-banco próprio no PG18 e segredos hex. O login é do próprio app (login e senha por pessoa, ver item 3). O passo a passo completo está em `docs/implantacao.md`.
+(lida do Conexa) e escala dos operadores. Ele segue o runbook: Docker no appstack com Caddy próprio,
+banco próprio no PG18 e segredos hex. O login é do próprio app (login e senha por pessoa, ver item 3).
+O passo a passo completo está em `docs/implantacao.md`.
 
 **Código:** https://github.com/eduardohirle22/flexcast-escala (privado; branch `main`).
 Provisório no GitHub porque o SSH do GitLab recusa as minhas chaves (ver item 6).

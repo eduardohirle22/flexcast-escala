@@ -31,3 +31,18 @@ Preto #111111, Montserrat/Poppins/Inter embutidas; tokens em `web/css/app.css`, 
 - Fluxo: trabalhar na `testes` (commit + push); só com os testes passando, `git switch main` +
   `git merge --ff-only testes` + push. Nunca commitar direto na `main`. Conventional Commits em português.
 - Registrar decisões em `HISTORY.md` e pendências em `DECISOES_PENDENTES.md`.
+
+## Fluxo de trabalho (plugin superpowers)
+O plugin **superpowers** está ativo na conta do Eduardo e vale neste projeto. Usar as habilidades dele nesta ordem,
+sempre com as regras acima tendo prioridade (branch `testes`, português, nada de segredo no repositório):
+- **Ideia ou funcionalidade nova** → `superpowers:brainstorming` (entender o pedido, propor opções, fechar o desenho
+  antes de codar) → `superpowers:writing-plans` (plano em passos curtos; salvar em `docs/planos/AAAA-MM-DD-<tema>.md`).
+- **Implementar** → `superpowers:test-driven-development`: teste falhando primeiro em `tests/`, depois o código.
+  Planos com tarefas independentes → `superpowers:subagent-driven-development`; senão `superpowers:executing-plans`.
+- **Bug ou teste falhando** → `superpowers:systematic-debugging` antes de propor correção.
+- **Antes de dizer que terminou** → `superpowers:verification-before-completion` (rodar `pytest -q tests`,
+  `node --check web/js/app.js`, `bash -n deploy.sh` e mostrar a saída).
+- **Revisão** → `superpowers:requesting-code-review` em mudanças grandes (login, Conexa, deploy) antes de ir para a `main`.
+- **Fechar o trabalho** → `superpowers:finishing-a-development-branch`, mas o destino é sempre o fluxo deste
+  arquivo: commit + push na `testes`, depois `merge --ff-only` para a `main` só com zero falhas. Sem PR por enquanto.
+- Não usar `superpowers:using-git-worktrees` com o demo rodando: `data-demo/` e o `.venv` ficam na pasta principal.
