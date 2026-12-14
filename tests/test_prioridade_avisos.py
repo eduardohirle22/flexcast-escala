@@ -89,6 +89,9 @@ def test_teto_passa_para_o_proximo(chefe, fila):
     escala.distribuir_dia(dom)
     assert _quem(95010) == ["Fila A"]  # 6 h
     assert _quem(95011) == ["Fila B"]  # A iria a 9 h > teto de 8 h
+    a = next(x for x in chefe.get(f"/api/agenda?data={dom}").json()["agendamentos"] if x["conexa_id"] == 95010)
+    c = next(c for c in a["candidatos"] if c["nome"] == "Fila A")
+    assert "teto" not in c["motivo"]  # a gravação que ela já tem não conta duas vezes
 
 
 def test_acima_do_teto_so_se_ninguem_mais(chefe, fila):

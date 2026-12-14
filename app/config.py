@@ -48,7 +48,7 @@ if AUTH_MODO not in ("local", "keycloak"):
 # primeiro chefe do login local: criado na subida se ainda não houver nenhum chefe com senha
 ADMIN_LOGIN = os.environ.get("ADMIN_LOGIN", "").strip().lower()
 ADMIN_SENHA = os.environ.get("ADMIN_SENHA", "")
-ADMIN_NOME = os.environ.get("ADMIN_NOME", "Chefe")
+ADMIN_NOME = os.environ.get("ADMIN_NOME", "Admin")
 
 # ---------------------------------------------------------------- Keycloak (guia "padrão BR Conecta")
 OIDC_ISSUER = os.environ.get("OIDC_ISSUER", "").rstrip("/")  # https://authhml.broffices.com.br/realms/brconnecta

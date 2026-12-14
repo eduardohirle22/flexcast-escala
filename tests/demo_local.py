@@ -16,7 +16,7 @@ RAIZ = Path(__file__).resolve().parent.parent
 DEMO_CHEFE_LOGIN, DEMO_CHEFE_SENHA = "admin", "demo-admin-2026"
 os.environ.update(
     AUTH_MODO=os.environ.get("DEMO_AUTH", "local"), ADMIN_LOGIN=DEMO_CHEFE_LOGIN, ADMIN_SENHA=DEMO_CHEFE_SENHA,
-    ADMIN_NOME="Chefe Demonstração", ENVIRONMENT="DEV", SYNC_DESLIGADO="1", ESCALA_DATA_DIR=str(RAIZ / "data-demo"), APP_URL="http://localhost:8030",
+    ADMIN_NOME="Admin Demonstração", ENVIRONMENT="DEV", SYNC_DESLIGADO="1", ESCALA_DATA_DIR=str(RAIZ / "data-demo"), APP_URL="http://localhost:8030",
     OIDC_ISSUER="http://127.0.0.1:8021/realms/brconnecta", OIDC_CLIENT_ID="flexcast-escala",
     OIDC_CLIENT_SECRET="segredo-teste", GWAPI_BASE_URL="http://127.0.0.1:8020", GWAPI_CLIENT="flexcast-escala",
     GWAPI_SECRET_HEX="a3f5" * 16)

@@ -249,11 +249,14 @@ def candidatos(sit: Situacao, ag: Agendamento, t: Turno | None = None) -> list[d
     """Todos os operadores com a indicação de aptidão e a ordem de preferência (para um turno)."""
     t = t or turnos(ag)[0]
     teto = int(float(ajustes.ler("teto_horas_dia") or 0) * 60)
-    dur = int((t.fim - t.inicio).total_seconds() // 60)
+    j_ini, j_fim = sit.janela_trabalho(ag, t)
+    dur = int((j_fim - j_ini).total_seconds() // 60)  # como em "h escaladas (com preparação)"
     out = []
     for op in sit.operadores:
         motivo = sit.motivo_inapto(op, ag, t)
-        acima = bool(teto) and sit.minutos_dia(op.id) + dur > teto
+        outras = sum(int((f - i).total_seconds() // 60) for i, f, ag_id, _, tr in sit.ocupacao.get(op.id, [])
+                     if (ag_id, tr) != (ag.id, t.indice))  # a própria vaga não conta duas vezes
+        acima = bool(teto) and outras + dur > teto
         # fila do admin manda; quem passaria do teto do dia só entra se ninguém dentro do teto puder
         chave = (acima, op.prioridade or 0, not sit.emendado(op.id, ag, t), sit.minutos_dia(op.id),
                  abs(op.nivel - ag.nivel_exigido), sit.minutos_semana.get(op.id, 0), op.nome)
