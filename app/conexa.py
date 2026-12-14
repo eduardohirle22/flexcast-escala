@@ -198,8 +198,7 @@ def _gravar(reservas: list[dict], nomes: dict[int, str], de: datetime, ate: date
                 if not cancel:
                     novos += 1
                 continue
-            from .escala import avisar, foto, mudancas, podar_turnos
-            antes = foto(a)
+            from .escala import podar_turnos
             mudou_horario = (a.inicio, a.fim) != (campos["inicio"], campos["fim"])
             if cancel and not a.cancelado:
                 cancelados += 1
@@ -212,7 +211,6 @@ def _gravar(reservas: list[dict], nomes: dict[int, str], de: datetime, ate: date
                 campos.pop("cliente_nome")
             for k, v in campos.items():
                 setattr(a, k, v)
-            avisar(a, mudancas(antes, foto(a)))
             podar_turnos(s, a)  # horário mudou ou virou "só espaço": tira quem não vale mais
             if not a.nivel_manual:
                 a.nivel_exigido = nivel_para_tipo(a.tipo, a.sala_nome)
@@ -221,9 +219,7 @@ def _gravar(reservas: list[dict], nomes: dict[int, str], de: datetime, ate: date
                     Agendamento.origem == "conexa", Agendamento.inicio >= de, Agendamento.inicio < ate,
                     Agendamento.cancelado.is_(False))):
                 if a.conexa_id not in vistos:
-                    from .escala import avisar
                     a.cancelado, a.status_conexa = True, "removida"
-                    avisar(a, ["Cancelada: a reserva saiu do Conexa"])
                     cancelados += 1
                     s.add(Historico(texto=f"Reserva {a.conexa_id} sumiu do Conexa — marcada como cancelada"))
     return {"novos": novos, "alterados": alterados, "cancelados": cancelados, "total": len(reservas)}

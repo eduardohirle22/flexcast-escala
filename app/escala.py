@@ -10,6 +10,7 @@ Regras da sugestão (passo 8 do mapeamento: a disponibilidade é automática, o 
   depois quem tem menos horas no dia, quem tem o nível mais próximo do exigido (guarda os
   seniores para o que é difícil) e quem tem menos horas na semana.
 """
+import json
 import math
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -17,7 +18,8 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import select
 
 from . import ajustes
-from .db import Agendamento, Atribuicao, DisponibilidadeSemanal, Excecao, Historico, Usuario, sessao
+from .db import (Agendamento, Atribuicao, DisponibilidadeSemanal, Excecao, Historico, Saida, Usuario, foto_reserva,
+                 sessao)
 
 
 def _hm(d: date, hhmm: str) -> datetime:
@@ -111,34 +113,36 @@ def _periodo(ini: datetime, fim: datetime) -> str:
 
 
 def mudancas(antes: dict, depois: dict) -> list[str]:
-    """Textos de aviso ao operador; antes/depois têm inicio, fim, sala, descricao, cancelado. Nunca cita a descrição."""
-    out = []
-    if depois["cancelado"] and not antes["cancelado"]:
+    """O que mudou entre o que a pessoa viu e a reserva agora (fotos de db.foto_reserva). Nunca cita a descrição."""
+    if antes["cancelado"] and depois["cancelado"]:
+        return []  # cancelada que ela já viu: o resto não importa mais
+    if depois["cancelado"]:
+        if depois.get("removida"):
+            return ["A reserva não aparece mais no Conexa — confirme com o admin"]
         return ["Cancelada no Conexa" if depois.get("conexa", True) else "Cancelada pelo admin"]
-    if antes["cancelado"] and not depois["cancelado"]:
-        out.append("A reserva foi reativada")
+    out = ["A reserva foi reativada"] if antes["cancelado"] else []
+    hora = lambda f: f"{datetime.fromisoformat(f['inicio']):%d/%m %H:%M}–{datetime.fromisoformat(f['fim']):%H:%M}"  # noqa: E731
     if (antes["inicio"], antes["fim"]) != (depois["inicio"], depois["fim"]):
-        out.append(f"Horário mudou: era {_periodo(antes['inicio'], antes['fim'])}, "
-                   f"agora {_periodo(depois['inicio'], depois['fim'])}")
+        out.append(f"Horário mudou: era {hora(antes)}, agora {hora(depois)}")
     if antes["sala"] != depois["sala"]:
         out.append(f"Estúdio mudou: era {antes['sala']}, agora {depois['sala']}")
-    if (antes.get("descricao") or "") != (depois.get("descricao") or ""):
+    if antes["desc"] != depois["desc"]:
         out.append("A descrição da reserva mudou — leia de novo")
     return out
 
 
-def avisar(ag: Agendamento, textos: list[str]):
-    """Grava o aviso em quem está escalado e volta a pedir o 'Estou ciente'."""
-    if not textos:
-        return
-    for at in ag.atribuicoes:
-        at.aviso = " · ".join(x for x in [at.aviso or "", *textos] if x)[:300]
-        at.ciente_em = None
+def aviso_de(at: Atribuicao) -> str:
+    """Aviso ao operador: diferença entre o que ele confirmou/deu ciente e a reserva agora."""
+    if at.estado != "confirmada" or not at.visto:
+        return ""
+    return " · ".join(mudancas(json.loads(at.visto), json.loads(foto_reserva(at.agendamento))))
 
 
-def foto(ag: Agendamento) -> dict:
-    return {"inicio": ag.inicio, "fim": ag.fim, "sala": ag.sala_nome, "descricao": ag.observacoes or "",
-            "cancelado": bool(ag.cancelado), "conexa": ag.origem == "conexa"}
+def sair(s, at: Atribuicao, ag: Agendamento, motivo: str):
+    """Quem estava confirmado e sai da gravação recebe um aviso próprio (fica até ele dar 'visto')."""
+    if at.estado == "confirmada":
+        s.add(Saida(usuario_id=at.operador_id, texto=(
+            f"Você saiu de {ag.sala_nome} {ag.inicio:%d/%m %H:%M}–{ag.fim:%H:%M}: {motivo}")[:300]))
 
 
 def podar_turnos(s, ag: Agendamento, usuario_id: int | None = None) -> int:
@@ -146,6 +150,8 @@ def podar_turnos(s, ag: Agendamento, usuario_id: int | None = None) -> int:
     ou reserva que passou a não precisar de operador ("só espaço", bloqueio)."""
     if necessarios(ag) == 0 and ag.atribuicoes:
         nomes = ", ".join(at.operador.nome for at in ag.atribuicoes)
+        for at in ag.atribuicoes:
+            sair(s, at, ag, "a reserva não precisa mais de operador")
         ag.atribuicoes.clear()
         s.add(Historico(usuario_id=usuario_id, texto=(
             f"{ag.sala_nome} {ag.inicio:%d/%m %H:%M} não precisa mais de operador; saiu: {nomes}")))
@@ -153,6 +159,7 @@ def podar_turnos(s, ag: Agendamento, usuario_id: int | None = None) -> int:
     total = len(turnos(ag))
     sobra = [at for at in ag.atribuicoes if (at.turno or 1) > total]
     for at in sobra:
+        sair(s, at, ag, f"a reserva mudou e agora tem {total} turno(s)")
         ag.atribuicoes.remove(at)
         s.add(Historico(usuario_id=usuario_id, texto=(
             f"{at.operador.nome} saiu do turno {at.turno} de {ag.sala_nome} {ag.inicio:%d/%m %H:%M}: "

@@ -116,8 +116,9 @@ class Atribuicao(Base):
     origem: Mapped[str] = mapped_column(String(20), default="manual")  # automatica | manual
     ciente_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     criado_em: Mapped[datetime] = mapped_column(DateTime, default=agora)
-    # o que mudou na reserva desde o último "Estou ciente" (some quando a pessoa dá ciente)
-    aviso: Mapped[str] = mapped_column(String(300), default="", server_default="")
+    aviso: Mapped[str] = mapped_column(String(300), default="", server_default="")  # (não usado; versão anterior)
+    # como a reserva estava quando a pessoa confirmou/deu ciente (JSON); o aviso é a diferença para agora
+    visto: Mapped[str] = mapped_column(Text, default="", server_default="")
 
     agendamento: Mapped[Agendamento] = relationship(back_populates="atribuicoes")
     operador: Mapped[Usuario] = relationship(lazy="joined")
@@ -144,6 +145,34 @@ class Ajuste(Base):
     __tablename__ = "ajustes"
     chave: Mapped[str] = mapped_column(String(80), primary_key=True)
     valor: Mapped[str] = mapped_column(Text, default="")
+
+
+class Saida(Base):
+    """Aviso para quem saiu de uma gravação (turno sumiu, virou "só espaço", admin trocou ou apagou)."""
+    __tablename__ = "saidas"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    usuario_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id", ondelete="CASCADE"), index=True)
+    texto: Mapped[str] = mapped_column(String(300))
+    criado_em: Mapped[datetime] = mapped_column(DateTime, default=agora)
+    visto_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+def foto_reserva(ag) -> str:
+    """O que importa ao operador, para comparar depois; a descrição entra só como hash (nunca o texto)."""
+    import hashlib
+    import json
+    return json.dumps({"inicio": ag.inicio.isoformat(), "fim": ag.fim.isoformat(), "sala": ag.sala_nome or "",
+                       "desc": hashlib.sha256((ag.observacoes or "").encode()).hexdigest()[:16],
+                       "cancelado": bool(ag.cancelado), "removida": ag.status_conexa == "removida",
+                       "conexa": ag.origem == "conexa"})
+
+
+@event.listens_for(SessionLocal, "before_flush")
+def _registra_visto(sessao_, _ctx, _inst):
+    # ao confirmar (por qualquer caminho), guarda como a reserva estava: base dos avisos futuros
+    for obj in list(sessao_.new) + list(sessao_.dirty):
+        if isinstance(obj, Atribuicao) and obj.estado == "confirmada" and not obj.visto and obj.agendamento:
+            obj.visto = foto_reserva(obj.agendamento)
 
 
 class Historico(Base):
@@ -176,6 +205,8 @@ def _migrar():
         if "prioridade" not in colunas:  # fila começa na ordem de cadastro
             con.execute(text("ALTER TABLE usuarios ADD COLUMN prioridade INTEGER DEFAULT 0"))
             con.execute(text("UPDATE usuarios SET prioridade = id"))
+        if "visto" not in col_at:
+            con.execute(text("ALTER TABLE atribuicoes ADD COLUMN visto TEXT DEFAULT ''"))
         if "aviso" not in col_at:
             con.execute(text("ALTER TABLE atribuicoes ADD COLUMN aviso VARCHAR(300) DEFAULT ''"))
         if "turno" not in col_at:

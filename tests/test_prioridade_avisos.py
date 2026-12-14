@@ -245,3 +245,101 @@ def test_admin_muda_horario_manual_avisa(chefe):
     chefe.patch(f"/api/agendamentos/{r['id']}", json={"inicio": f"{TER}T08:30:00", "fim": f"{TER}T09:30:00"})
     item = next(x for x in caio.get("/api/minha-escala?dias=1000").json()["agendamentos"] if x["id"] == r["id"])
     assert "Horário mudou" in item["meu_aviso"]
+
+
+# ------------------------------------------------------------------ correções da revisão (avisos)
+def test_aviso_mostra_o_que_a_pessoa_viu_e_o_horario_atual(chefe):
+    caio = entrar("caio")
+    _gravar(_r(96100))
+    aid = _escalar_caio(chefe, 96100)
+    caio.post("/api/minha-escala/ciente", json={"agendamento_id": aid})
+    for h in ("11", "12", "13", "14", "15", "16"):
+        _gravar(_r(96100, f"{h}:00", f"{int(h) + 2}:00"))
+    aviso = _meu(caio, 96100)["meu_aviso"]
+    assert aviso.count("Horário mudou") == 1 and "10:00–12:00" in aviso and "16:00–18:00" in aviso
+
+
+def test_cancela_e_reativa_nao_acumula(chefe):
+    caio = entrar("caio")
+    _gravar(_r(96101))
+    aid = _escalar_caio(chefe, 96101)
+    caio.post("/api/minha-escala/ciente", json={"agendamento_id": aid})
+    for _ in range(3):
+        _gravar(_r(96101, status="cancelled"))
+        _gravar(_r(96101))
+    assert _meu(caio, 96101)["meu_aviso"] == ""  # voltou a ser o que ele já viu
+
+
+def test_quem_sai_do_turno_e_avisado(chefe):
+    ana = entrar("ana")
+    ajustes.gravar({"turno_max_horas": "4"})
+    try:
+        _gravar(_r(96102, "08:00", "16:00"))
+        with sessao() as s:
+            aid = s.query(Agendamento).filter_by(conexa_id=96102).one().id
+        chefe.put(f"/api/agendamentos/{aid}/operadores", json={"operador_ids": [ids()["Caio"]], "turno": 1})
+        chefe.put(f"/api/agendamentos/{aid}/operadores", json={"operador_ids": [ids()["Ana"]], "turno": 2})
+        _gravar(_r(96102, "08:00", "11:00"))
+    finally:
+        ajustes.gravar({"turno_max_horas": "0"})
+    saidas = ana.get("/api/minha-escala?dias=1000").json()["saidas"]
+    s = next(x for x in saidas if "08:00" in x["texto"] and "06/04" in x["texto"])
+    assert "Você saiu" in s["texto"]
+    assert ana.post(f"/api/minha-escala/saidas/{s['id']}/visto").status_code == 200
+    assert all(x["id"] != s["id"] for x in ana.get("/api/minha-escala?dias=1000").json()["saidas"])
+    assert entrar("caio").post(f"/api/minha-escala/saidas/{s['id']}/visto").status_code == 404  # só a própria
+
+
+def test_so_espaco_avisa_quem_sai(chefe):
+    caio = entrar("caio")
+    _gravar(_r(96103, "17:00", "18:00"))
+    _escalar_caio(chefe, 96103)
+    _gravar(_r(96103, "17:00", "18:00", notes="SOMENTE O ESPAÇO"))
+    assert any("não precisa mais de operador" in x["texto"]
+               for x in caio.get("/api/minha-escala?dias=1000").json()["saidas"])
+
+
+def test_sugerido_nao_recebe_aviso_antigo(chefe):
+    caio = entrar("caio")
+    _gravar(_r(96104, "19:00", "20:00"))
+    with sessao() as s:
+        aid = s.query(Agendamento).filter_by(conexa_id=96104).one().id
+    chefe.put(f"/api/agendamentos/{aid}/operadores", json={"operador_ids": [ids()["Caio"]], "estado": "sugerida"})
+    _gravar(_r(96104, "20:00", "21:00"))
+    chefe.put(f"/api/agendamentos/{aid}/operadores", json={"operador_ids": [ids()["Caio"]], "estado": "confirmada"})
+    assert _meu(caio, 96104)["meu_aviso"] == ""
+
+
+def test_cancelada_vista_nao_volta(chefe):
+    caio = entrar("caio")
+    _gravar(_r(96105, "21:00", "22:00"))
+    aid = _escalar_caio(chefe, 96105)
+    _gravar(_r(96105, "21:00", "22:00", status="cancelled"))
+    caio.post("/api/minha-escala/ciente", json={"agendamento_id": aid})
+    _gravar(_r(96105, "20:00", "22:00", status="cancelled"))
+    assert _meu(caio, 96105) is None
+
+
+def test_reserva_que_some_tem_aviso_neutro(chefe):
+    caio = entrar("caio")
+    dia = date(2027, 5, 4)
+    _gravar(_reserva(96106, "10:00", "11:00", dia))
+    _escalar_caio(chefe, 96106)
+    from datetime import datetime
+    conexa._gravar([], {}, datetime(2027, 5, 4), datetime(2027, 5, 5), marcar_sumidas=True)
+    aviso = _meu(caio, 96106)["meu_aviso"]
+    assert "não aparece mais no Conexa" in aviso and "Cancelada no Conexa" not in aviso
+
+
+def test_textos_do_servidor_dizem_admin():
+    for arq in ("app/auth.py", "app/main.py"):
+        src = (RAIZ / arq).read_text(encoding="utf-8")
+        msgs = re.findall(r'(?:ErroLogin|HTTPException)\([^"\n]*"([^"\n]*)"', src)
+        msgs += re.findall(r'ErroLogin\("[^"\n]*" if [^\n]* else "([^"\n]*)"', src)
+        assert not [m for m in msgs if re.search(r"\bchef", m, re.I)], arq
+
+
+def test_teto_invalido_recusado(chefe):
+    for v in ("nan", "inf", "-1", "0.5", "30"):
+        assert chefe.put("/api/config", json={"teto_horas_dia": v}).status_code == 400, v
+    assert chefe.put("/api/config", json={"turno_max_horas": "nan"}).status_code == 400

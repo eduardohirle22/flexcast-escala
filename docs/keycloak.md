@@ -20,11 +20,11 @@ Nunca `*` em redirect. O **client secret** vai só no `.env` do servidor (`OIDC_
 ## Roles e grupos (permissões sempre por grupo)
 
 1. No client, aba **Roles**: criar `escala:chefe` e `escala:operador`.
-2. **Groups**: `/flexcast/operadores` → role `escala:operador`; `/flexcast/chefes-operacao` → role `escala:chefe`.
-3. Colocar cada pessoa no grupo. No primeiro login ela aparece na tela **Equipe** do app; o chefe ajusta nível e WhatsApp.
+2. **Groups**: `/flexcast/operadores` → role `escala:operador`; `/flexcast/admins-operacao` → role `escala:chefe` (admin).
+3. Colocar cada pessoa no grupo. No primeiro login ela aparece na tela **Equipe** do app; o admin ajusta nível e WhatsApp.
 4. **Client scopes → dedicated scope → Mappers**: garantir o mapper "client roles" (`resource_access.${client_id}.roles`)
    no access token. O app também aceita a role em `realm_access.roles`.
-5. Recomendado: 2FA (OTP) obrigatório para o grupo de chefes.
+5. Recomendado: 2FA (OTP) obrigatório para o grupo de admins.
 
 Quem não tem nenhuma das duas roles recebe "não tem acesso" — o app é deny-by-default.
 

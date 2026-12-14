@@ -389,6 +389,8 @@ async function telaMinha() {
   d.agendamentos.forEach(a => (porDia[a.inicio.slice(0, 10)] ||= []).push(a));
   $app.innerHTML = `<h1>Minha escala</h1>
     <p class="muted small">Gravações confirmadas para você nas próximas 3 semanas. Toque em “Estou ciente” para avisar o admin que viu.</p>
+    ${(d.saidas || []).map(x => `<div class="aviso-mudanca saida"><b>Saiu da escala</b> ${esc(x.texto)}
+      <button class="btn sm" data-saida="${x.id}">Entendi</button></div>`).join('')}
     ${Object.keys(porDia).length ? Object.entries(porDia).map(([dia, ags]) => `
       <div class="dia-titulo">${esc(dataLonga(dia))}${dia === hojeISO() ? ' · hoje' : ''}</div>
       ${ags.map(a => {
@@ -416,6 +418,9 @@ async function telaMinha() {
             : `<button class="btn sm" data-ciente="${a.id}">${a.cancelado ? 'Entendi, está cancelada' : 'Estou ciente'}</button>`}</div>
         </div>`;
       }).join('')}`).join('') : '<div class="vazio">Nenhuma gravação confirmada para você ainda.</div>'}`;
+  $app.querySelectorAll('[data-saida]').forEach(b => b.onclick = async () => {
+    if (await tentar(() => api('POST', `/api/minha-escala/saidas/${b.dataset.saida}/visto`))) telaMinha();
+  });
   $app.querySelectorAll('[data-ciente]').forEach(b => b.onclick = async () => {
     if (await tentar(() => api('POST', '/api/minha-escala/ciente', { agendamento_id: +b.dataset.ciente }))) telaMinha();
   });

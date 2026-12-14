@@ -111,7 +111,7 @@ def login_local(login: str, senha: str, ip: str) -> str:
             for c in chaves:
                 _tentativas.setdefault(c, []).append(time.time())
             log.warning("login local recusado (login=%s)", login[:40])
-            raise ErroLogin("Login ou senha inválidos." if not ok else "Seu acesso foi desativado pelo chefe.")
+            raise ErroLogin("Login ou senha inválidos." if not ok else "Seu acesso foi desativado pelo admin.")
         _tentativas.pop(chaves[0], None)
         return _nova_sessao(s, u.id)
 
@@ -259,7 +259,7 @@ async def concluir_login(code: str, state: str, cookie_oidc: str | None) -> str:
         else:
             u.nome, u.email, u.papel = nome, email, papel
         if not u.ativo:
-            raise ErroLogin("seu acesso ao FlexCast Escala foi desativado pelo chefe")
+            raise ErroLogin("seu acesso ao FlexCast Escala foi desativado pelo admin")
         s.flush()
         return _nova_sessao(s, u.id, tokens["id_token"])
 

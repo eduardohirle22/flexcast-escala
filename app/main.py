@@ -3,6 +3,7 @@
 Login: local (login e senha por pessoa, definidos pelo chefe) ou Keycloak — AUTH_MODO."""
 import asyncio
 import logging
+import math
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
 
@@ -15,7 +16,8 @@ from sqlalchemy import select
 from . import ajustes, auth, conexa, escala
 from .auth import COOKIE, COOKIE_OIDC, ErroLogin, so_chefe, usuario_atual
 from .config import AUTH_MODO, COOKIE_SECURE, ROOT, SESSAO_MAX_HORAS, SYNC_DESLIGADO
-from .db import (Agendamento, Atribuicao, DisponibilidadeSemanal, Excecao, Historico, Usuario, agora,
+from .db import (Agendamento, Atribuicao, DisponibilidadeSemanal, Excecao, Historico, Saida, Usuario, agora,
+                 foto_reserva,
                  criar_tabelas, sessao)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
@@ -114,9 +116,10 @@ def _agendamento(ag: Agendamento, sit: escala.Situacao | None = None, s=None) ->
 
 def _atribuicao(at: Atribuicao) -> dict:
     return {"id": at.id, "operador_id": at.operador_id, "operador": at.operador.nome, "turno": at.turno or 1,
-            "aviso": at.aviso or "",
+            "aviso": escala.aviso_de(at),
             "telefone": at.operador.telefone, "estado": at.estado, "origem": at.origem,
-            "ciente": at.ciente_em.isoformat() if at.ciente_em else None}
+            # ciente só vale para o que a pessoa viu: se a reserva mudou depois, volta a ser pedido
+            "ciente": at.ciente_em.isoformat() if at.ciente_em and not escala.aviso_de(at) else None}
 
 
 def _meus_turnos(ag: Agendamento, operador_id: int) -> list[dict]:
@@ -271,14 +274,28 @@ async def minha_escala(dias: int = 14, u: Usuario = Depends(usuario_atual)):
             minhas = [at for at in ag.atribuicoes if at.operador_id == u.id and at.estado == "confirmada"]
             if not any((at.turno or 1) <= len(escala.turnos(ag)) for at in minhas):
                 continue  # turno que deixou de existir não mostra a gravação (nem a descrição)
-            if ag.cancelado and all(at.ciente_em and not at.aviso for at in minhas):
-                continue  # cancelada e a pessoa já viu o aviso
+            avisos = [escala.aviso_de(at) for at in minhas]
+            if ag.cancelado and not any(avisos):
+                continue  # cancelada que a pessoa já viu (ou de antes desta versão)
             d = _agendamento(ag)
-            d["meu_aviso"] = " · ".join(dict.fromkeys(at.aviso for at in minhas if at.aviso))
+            d["meu_aviso"] = " · ".join(dict.fromkeys(a for a in avisos if a))
             d["meus_turnos"] = _meus_turnos(ag, u.id)
             d["meu_turno"] = d["meus_turnos"][0] if d["meus_turnos"] else None
             itens.append(d)
-        return {"agendamentos": itens}
+        saidas = s.scalars(select(Saida).where(Saida.usuario_id == u.id, Saida.visto_em.is_(None))
+                           .order_by(Saida.criado_em)).all()
+        return {"agendamentos": itens, "saidas": [{"id": x.id, "texto": x.texto,
+                                                   "criado_em": x.criado_em.isoformat()} for x in saidas]}
+
+
+@app.post("/api/minha-escala/saidas/{saida_id}/visto")
+async def saida_vista(saida_id: int, u: Usuario = Depends(usuario_atual)):
+    with sessao() as s:
+        x = s.get(Saida, saida_id)
+        if not x or x.usuario_id != u.id:
+            raise HTTPException(404, "Aviso não encontrado.")
+        x.visto_em = agora()
+    return {"ok": True}
 
 
 class Ciente(BaseModel):
@@ -293,7 +310,7 @@ async def marcar_ciente(dados: Ciente, u: Usuario = Depends(usuario_atual)):
         if not ats:
             raise HTTPException(404, "Você não está escalado nessa gravação.")
         for at in ats:  # todos os turnos da pessoa nessa gravação
-            at.ciente_em, at.aviso = agora(), ""
+            at.ciente_em, at.visto = agora(), foto_reserva(at.agendamento)
     return {"ok": True}
 
 
@@ -351,7 +368,6 @@ async def editar_agendamento(ag_id: int, dados: EdicaoAgendamento, u: Usuario = 
             ag.nota_chefe = dados.nota_chefe
         if dados.forcar_operador is not None:
             ag.forcar_operador = dados.forcar_operador
-        antes = escala.foto(ag)
         manuais = {"sala": "sala_nome", "cliente": "cliente_nome", "inicio": "inicio", "fim": "fim",
                    "tipo": "tipo", "cancelado": "cancelado"}
         for campo, col in manuais.items():
@@ -361,7 +377,6 @@ async def editar_agendamento(ag_id: int, dados: EdicaoAgendamento, u: Usuario = 
             if ag.origem != "manual":
                 raise HTTPException(400, "Dados de reservas do Conexa são alterados no Conexa.")
             setattr(ag, col, v.replace(tzinfo=None) if isinstance(v, datetime) else v)
-        escala.avisar(ag, escala.mudancas(antes, escala.foto(ag)))
         escala.podar_turnos(s, ag, u.id)
         return _agendamento(ag)
 
@@ -374,6 +389,8 @@ async def apagar_agendamento(ag_id: int, u: Usuario = Depends(so_chefe)):
             raise HTTPException(404, "Agendamento não encontrado.")
         if ag.origem != "manual":
             raise HTTPException(400, "Reservas do Conexa são canceladas no Conexa.")
+        for at in ag.atribuicoes:
+            escala.sair(s, at, ag, "o admin apagou a gravação")
         s.delete(ag)
     return {"ok": True}
 
@@ -395,6 +412,7 @@ async def definir_operadores(ag_id: int, dados: DefinirOperadores, u: Usuario = 
         atuais = {at.operador_id: at for at in ag.atribuicoes if (at.turno or 1) == dados.turno}
         for op_id, at in atuais.items():
             if op_id not in dados.operador_ids:
+                escala.sair(s, at, ag, "o admin escalou outra pessoa")
                 ag.atribuicoes.remove(at)
         for op_id in dados.operador_ids:
             if not s.get(Usuario, op_id):
@@ -664,7 +682,7 @@ async def gravar_config(dados: dict, u: Usuario = Depends(so_chefe)):
     if "teto_horas_dia" in dados:
         try:
             teto = float(str(dados["teto_horas_dia"]).replace(",", "."))
-            if teto < 0 or 0 < teto < 1 or teto > 24:
+            if not math.isfinite(teto) or teto < 0 or 0 < teto < 1 or teto > 24:
                 raise ValueError
         except ValueError:
             raise HTTPException(400, "Teto de horas por dia: 0 (desliga) ou entre 1 e 24.")
@@ -672,7 +690,7 @@ async def gravar_config(dados: dict, u: Usuario = Depends(so_chefe)):
     if "turno_max_horas" in dados:
         try:
             horas = float(str(dados["turno_max_horas"]).replace(",", "."))
-            if horas < 0 or 0 < horas < 1:
+            if not math.isfinite(horas) or horas < 0 or 0 < horas < 1:
                 raise ValueError
         except ValueError:
             raise HTTPException(400, "Horas por turno: 0 (desliga o revezamento) ou pelo menos 1.")
