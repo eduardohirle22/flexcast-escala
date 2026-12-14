@@ -57,16 +57,79 @@ async def autorizar(request: Request, login_hint: str = ""):
         return JSONResponse({"error": "invalid_request"}, status_code=400)
     if login_hint in USUARIOS:
         return _emitir_codigo(q, login_hint)
-    itens = "".join(f'<button name="u" value="{k}">{html.escape(v["name"])} — {", ".join(v["roles"])}</button><br>'
-                    for k, v in USUARIOS.items())
+    return HTMLResponse(_pagina_login(q))
+
+
+def _papel(roles: list[str]) -> tuple[str, str]:
+    if "escala:chefe" in roles:
+        return "Chefe", "g"
+    if "escala:operador" in roles:
+        return "Operador", ""
+    return "Sem acesso ao app", "r"
+
+
+def _pagina_login(q: dict) -> str:
+    """Tela de escolha de usuário no visual FlexCast (é só um simulador: não há senha)."""
+    origem = "/".join(q.get("redirect_uri", "").split("/")[:3])  # o app, para buscar o logo
     ocultos = "".join(f'<input type="hidden" name="{html.escape(k)}" value="{html.escape(v)}">' for k, v in q.items())
-    novo = ('<hr><h3>Pessoa nova (simula alguém colocado no grupo do Keycloak)</h3>'
-            '<p>Nome <input name="novo_nome"> E-mail <input name="novo_email" type="email"> '
-            '<select name="novo_papel"><option value="escala:operador">operador</option>'
-            '<option value="escala:chefe">chefe</option></select> '
-            '<button name="u" value="__novo__">Entrar como pessoa nova</button></p>')
-    return HTMLResponse(f'<meta charset="utf-8"><h2>Keycloak simulado — brconnecta</h2>'
-                        f'<form method=post>{ocultos}{itens}{novo}</form>')
+    pessoas = ""
+    for k, v in USUARIOS.items():
+        papel, cor = _papel(v["roles"])
+        ini = "".join(p[0] for p in v["name"].split()[:2]).upper()
+        pessoas += (f'<button class="pessoa" name="u" value="{html.escape(k)}"><span class="av {cor}">{html.escape(ini)}</span>'
+                    f'<span class="nm">{html.escape(v["name"])}<small>{html.escape(v["email"])}</small></span>'
+                    f'<span class="tag {cor}">{papel}</span></button>')
+    return f'''<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Entrar · BR Conecta (simulado)</title>
+<style>
+@font-face{{font-family:Montserrat;font-weight:700;src:url('{origem}/static/fonts/montserrat-latin-700-normal.woff2')}}
+@font-face{{font-family:Poppins;font-weight:500;src:url('{origem}/static/fonts/poppins-latin-500-normal.woff2')}}
+@font-face{{font-family:Inter;font-weight:400;src:url('{origem}/static/fonts/inter-latin-400-normal.woff2')}}
+*{{box-sizing:border-box}}
+body{{margin:0;min-height:100vh;background:#111;color:#F4F4F4;font:14px/1.5 Inter,'Segoe UI',sans-serif;
+  display:flex;align-items:flex-start;justify-content:center;padding:6vh 16px}}
+.caixa{{width:100%;max-width:440px;background:#181818;border:1px solid #2e2e2e;border-radius:12px;padding:28px}}
+.topo{{display:flex;align-items:center;gap:10px;margin-bottom:6px}}
+.topo img{{height:30px}}
+.topo b{{font:700 14px Montserrat,sans-serif;letter-spacing:3px;text-transform:uppercase;color:#21A179;
+  padding-left:10px;border-left:1px solid #2e2e2e}}
+.sim{{display:inline-block;font:500 11px Poppins,sans-serif;color:#FFD447;background:rgba(255,212,71,.12);
+  border:1px solid #FFD447;border-radius:999px;padding:1px 8px;margin:10px 0 4px}}
+h1{{font:700 20px Montserrat,sans-serif;margin:8px 0 4px}}
+p{{color:#9a9a9a;margin:0 0 18px}}
+h2{{font:500 12px Poppins,sans-serif;letter-spacing:.9px;text-transform:uppercase;color:#21A179;margin:22px 0 8px}}
+.pessoa{{width:100%;display:flex;align-items:center;gap:12px;background:#222;border:1px solid #2e2e2e;border-radius:10px;
+  padding:10px 12px;margin-bottom:8px;color:inherit;font:inherit;text-align:left;cursor:pointer}}
+.pessoa:hover{{border-color:#21A179}}
+.av{{width:34px;height:34px;flex:none;border-radius:6px;background:#2e2e2e;color:#F4F4F4;display:flex;align-items:center;
+  justify-content:center;font:700 12px Montserrat,sans-serif}}
+.av.g{{background:#21A179;color:#111}} .av.r{{background:#3a2224;color:#e5484d}}
+.nm{{flex:1;font-weight:600}} .nm small{{display:block;font-weight:400;color:#9a9a9a;font-size:12px}}
+.tag{{font:500 11px Poppins,sans-serif;border:1px solid #2e2e2e;border-radius:999px;padding:2px 8px;color:#c8c8c8}}
+.tag.g{{border-color:#21A179;color:#21A179}} .tag.r{{border-color:#e5484d;color:#e5484d}}
+label{{display:block;font-size:12px;color:#9a9a9a;margin:10px 0 4px}}
+input,select{{width:100%;font:inherit;color:#F4F4F4;background:#222;border:1px solid #2e2e2e;border-radius:8px;padding:9px 12px}}
+input:focus,select:focus{{outline:2px solid #21A179;outline-offset:-1px}}
+.btn{{width:100%;margin-top:14px;font:500 14px Poppins,sans-serif;border:0;border-radius:8px;padding:10px;background:#21A179;
+  color:#111;cursor:pointer}} .btn:hover{{background:#26b888}}
+.rodape{{font-size:12px;color:#8a8a8a;margin-top:18px}}
+</style></head><body><div class="caixa">
+<div class="topo"><img src="{origem}/static/img/logo-flexcast.png" alt="FlexCast"><b>Escala</b></div>
+<span class="sim">Keycloak simulado · realm brconnecta</span>
+<h1>Entrar com BR Conecta</h1>
+<p>Escolha com quem entrar. No servidor de verdade, aqui fica o login corporativo do Keycloak.</p>
+<h2>Pessoas cadastradas</h2>
+<form method="post">{ocultos}{pessoas}</form>
+<h2>Pessoa nova</h2>
+<form method="post">{ocultos}
+  <label for="nn">Nome</label><input id="nn" name="novo_nome" required autocomplete="off" placeholder="Nome do operador">
+  <label for="ne">E-mail (opcional)</label><input id="ne" name="novo_email" type="email" autocomplete="off">
+  <label for="np">Papel (grupo no Keycloak)</label>
+  <select id="np" name="novo_papel"><option value="escala:operador">Operador</option><option value="escala:chefe">Chefe</option></select>
+  <button class="btn" name="u" value="__novo__">Entrar como pessoa nova</button>
+</form>
+<div class="rodape">Simula alguém colocado no grupo do app no Keycloak. Sem senha: é só para teste.</div>
+</div></body></html>'''
 
 
 @app.post(P + "/protocol/openid-connect/auth")
