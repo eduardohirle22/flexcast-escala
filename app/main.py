@@ -234,7 +234,8 @@ async def auth_logout(request: Request):
 
 @app.get("/api/me")
 async def me(u: Usuario = Depends(usuario_atual)):
-    return {**_usuario(u), "auth_modo": AUTH_MODO}
+    criado = u.criado_em.isoformat() if u.criado_em else None
+    return {**_usuario(u), "auth_modo": AUTH_MODO, "criado_em": criado}
 
 
 class TrocaSenha(BaseModel):

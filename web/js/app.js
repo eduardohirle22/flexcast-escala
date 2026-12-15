@@ -136,6 +136,33 @@ function formMinhaSenha() {
   });
 }
 
+// Meu perfil: só para ver (quem corrige os dados é o admin, em Equipe), com Trocar senha e Sair
+function abrirPerfil() {
+  const desde = eu.criado_em ? new Date(eu.criado_em).toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' }) : '';
+  const linha = (rotulo, valor) => `<div><dt>${rotulo}</dt><dd>${valor ? esc(valor) : '<span class="muted">não informado</span>'}</dd></div>`;
+  modal(`<div class="perfil-topo"><span class="avatar grande">${esc(iniciais(eu.nome))}</span>
+      <div><h2>Meu perfil</h2><div class="perfil-nome">${esc(eu.nome)}</div></div></div>
+    <dl class="perfil-dados">
+      ${LOCAL() ? linha('Login', eu.login) : ''}
+      ${linha('E-mail', eu.email)}
+      ${linha('Telefone', eu.telefone)}
+      ${linha('Perfil', eu.papel === 'chefe' ? 'Admin' : 'Operador')}
+      ${eu.opera ? linha('Nível', NIVEIS[eu.nivel]) : ''}
+      ${linha('Recebe gravações', eu.opera ? 'Sim' : 'Não')}
+      ${linha('Na equipe desde', desde)}
+    </dl>
+    <p class="small muted">Algum dado errado? Peça ao admin da operação para corrigir.</p>
+    <div class="row perfil-acoes">
+      ${LOCAL() ? '<button class="btn ghost" type="button" data-senha>Trocar senha</button>' : ''}
+      <a class="btn ghost" href="/auth/logout">Sair</a>
+      <button class="btn" type="button" data-fechar>Fechar</button>
+    </div>`, (m, fechar) => {
+    m.querySelector('[data-fechar]').onclick = fechar;
+    const bs = m.querySelector('[data-senha]');
+    if (bs) bs.onclick = () => { fechar(); formMinhaSenha(); };
+  });
+}
+
 function rotas() {
   const r = [['minha', 'Minha agenda'], ['disponibilidade', 'Disponibilidade']];
   if (eu.papel === 'chefe') r.unshift(['agenda', 'Agenda'], ['escalas', 'Escala da equipe']), r.push(['equipe', 'Equipe'], ['config', 'Configurações']);
@@ -154,8 +181,7 @@ function iniciar() {
   quem.innerHTML = `<span class="longo">${esc(eu.nome)}</span><span class="curto">${esc(primeiroNome)}</span>`;
   quem.title = eu.nome;
   document.getElementById('avatar').textContent = iniciais(eu.nome);
-  const bs = document.getElementById('minha-senha');
-  bs.hidden = !LOCAL(); bs.onclick = formMinhaSenha;
+  document.getElementById('perfil').onclick = abrirPerfil;
   navegar();
 }
 
