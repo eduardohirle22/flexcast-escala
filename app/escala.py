@@ -345,6 +345,7 @@ def distribuir_dia(dia: date, usuario_id: int | None = None, refazer_sugestoes=F
         ags = agendamentos_do_periodo(s, ini_dia, ini_dia + timedelta(days=1))
         for ag in ags:
             podar_turnos(s, ag, usuario_id)
+        refazer_sugestoes_invalidas(s, ags, dia, usuario_id)
         if refazer_sugestoes:
             for ag in ags:
                 for at in list(ag.atribuicoes):
@@ -381,6 +382,38 @@ def distribuir_dia(dia: date, usuario_id: int | None = None, refazer_sugestoes=F
                 f"Distribuição automática {dia:%d/%m}: {len(atribuidos)} atribuída(s) ({estado}), "
                 f"{len(sem_operador)} sem operador disponível")))
     return {"atribuidos": atribuidos, "sem_operador": sem_operador, "estado": estado}
+
+
+def motivo_invalida(at: Atribuicao, sit: Situacao) -> str:
+    """Por que essa escalação não vale mais (reserva mudou no Conexa, pessoa desativada, folga…); "" se vale."""
+    ag = at.agendamento
+    op = next((o for o in sit.operadores if o.id == at.operador_id), None)
+    if op is None:
+        return "não está ativa na escala"
+    t = turno_de(ag, at.turno or 1)
+    if not t:
+        return "o turno não existe mais"
+    return sit.motivo_inapto(op, ag, t) or ""
+
+
+def refazer_sugestoes_invalidas(s, ags, dia: date, usuario_id: int | None = None) -> int:
+    """Sugestões automáticas que deixaram de valer (ex.: o Conexa mudou o horário e a pessoa ficaria em duas
+    salas) saem; a divisão logo em seguida põe o próximo da fila. Confirmadas não saem: vão para o painel."""
+    sit = montar_situacao(s, dia)
+    saiu = 0
+    for ag in ags:
+        for at in list(ag.atribuicoes):
+            if at.estado != "sugerida" or at.origem != "automatica":
+                continue
+            m = motivo_invalida(at, sit)
+            if m:
+                ag.atribuicoes.remove(at)
+                saiu += 1
+                s.add(Historico(usuario_id=usuario_id, texto=(
+                    f"Sugestão de {at.operador.nome} em {ag.sala_nome} {ag.inicio:%d/%m %H:%M} saiu: {m}")[:500]))
+    if saiu:
+        s.flush()
+    return saiu
 
 
 def conflitos(s, ag: Agendamento, sit: Situacao) -> list[str]:

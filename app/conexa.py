@@ -207,6 +207,15 @@ def _gravar(reservas: list[dict], nomes: dict[int, str], de: datetime, ate: date
                 alterados += 1
                 s.add(Historico(texto=f"Conexa mudou o horário de {a.sala_nome} ({a.cliente_nome}): "
                                      f"{a.inicio:%d/%m %H:%M} → {campos['inicio']:%d/%m %H:%M}"))
+            nome_cli = campos["cliente_nome"] or a.cliente_nome
+            if not cancel and a.sala_nome and campos["sala_nome"] and a.sala_nome != campos["sala_nome"]:
+                alterados += 0 if mudou_horario else 1
+                s.add(Historico(texto=f"Conexa mudou o estúdio de {a.inicio:%d/%m %H:%M} ({nome_cli}): "
+                                     f"{a.sala_nome} → {campos['sala_nome']}"))
+            if not cancel and (a.observacoes or "") != notes:
+                # só registra que mudou: a descrição pode ter contatos do cliente
+                s.add(Historico(texto=f"Conexa mudou a descrição de {campos['sala_nome'] or a.sala_nome} "
+                                     f"{campos['inicio']:%d/%m %H:%M} ({nome_cli})"))
             if not campos["cliente_nome"]:
                 campos.pop("cliente_nome")
             for k, v in campos.items():

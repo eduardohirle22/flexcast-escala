@@ -438,6 +438,8 @@ async def escala_equipe(inicio: str | None = None, dias: int = 7, pessoa: int | 
         por_pessoa: dict[int, list[dict]] = {}
         minutos: dict[int, int] = {}
         sem_operador, trocar, pendentes, sem_ciente = [], [], [], []
+        sits: dict[date, escala.Situacao] = {}
+        agora_ = agora()
         for ag in ags:
             ts = {t.indice: t for t in escala.turnos(ag)}
             st = checklist.status(ag, ag.checklist)
@@ -456,8 +458,18 @@ async def escala_equipe(inicio: str | None = None, dias: int = 7, pessoa: int | 
                 if item["ciente_atrasado"] and (pessoa is None or pessoa == at.operador_id):
                     sem_ciente.append({**item, "operador": at.operador.nome, "operador_id": at.operador_id,
                                        "atribuicao_id": at.id, "prazo": item["ciente_prazo"]})
-                if item["imprevisto"] and (pessoa is None or pessoa == at.operador_id):
-                    trocar.append({**item, "operador": at.operador.nome, "operador_id": at.operador_id})
+                # precisa trocar: imprevisto lançado depois, ou a reserva mudou e a pessoa não pode mais
+                if (pessoa is None or pessoa == at.operador_id) and at.estado == "confirmada" \
+                        and not ag.cancelado and agora_ < t.fim:
+                    motivo = item["imprevisto"]
+                    if not motivo:
+                        dia_t = t.inicio.date()
+                        if dia_t not in sits:
+                            sits[dia_t] = escala.montar_situacao(s, dia_t)
+                        motivo = escala.motivo_invalida(at, sits[dia_t])
+                    if motivo:
+                        trocar.append({**item, "operador": at.operador.nome, "operador_id": at.operador_id,
+                                       "atribuicao_id": at.id, "motivo": motivo})
                 if at.estado == "confirmada" and not ag.cancelado:
                     minutos[at.operador_id] = minutos.get(at.operador_id, 0) + int(
                         (t.fim - t.inicio).total_seconds() // 60)
@@ -513,7 +525,21 @@ async def sugerir_troca(at_id: int, u: Usuario = Depends(so_chefe)):
                  for c in escala.candidatos(sit, ag, t) if c["op"].id not in no_turno]
         sug = next((c for c in cands if c["apto"] and not c["bloqueado"]), None)
         return {"atual": at.operador.nome, "atribuicao_id": at.id, "sala": ag.sala_nome, "cliente": ag.cliente_nome,
+                "motivo": _motivo_troca(s, at, t),
                 "inicio": t.inicio.isoformat(), "fim": t.fim.isoformat(), "sugestao": sug, "candidatos": cands}
+
+
+def _motivo_troca(s, at: Atribuicao, t) -> str:
+    """Por que o admin pode trocar essa pessoa pelo botão: sem ciente no prazo, imprevisto ou a escalação deixou
+    de valer (ex.: a reserva mudou no Conexa). Só confirmadas, de gravação ativa, antes do fim do turno."""
+    if at.estado != "confirmada" or at.agendamento.cancelado or agora() >= t.fim:
+        return ""
+    if ciente.estado(at)["atrasado"]:
+        return "sem ciente no prazo"
+    imp = escala.imprevisto_da_atribuicao(s, at)
+    if imp:
+        return imp
+    return escala.motivo_invalida(at, escala.montar_situacao(s, t.inicio.date()))
 
 
 @app.post("/api/atribuicoes/{at_id}/troca")
@@ -524,9 +550,10 @@ async def trocar_operador(at_id: int, dados: Troca, u: Usuario = Depends(so_chef
         t = escala.turno_de(ag, turno)
         if not t:
             raise HTTPException(400, "Esse turno não existe mais nesta gravação.")
-        if not ciente.estado(at)["atrasado"]:
-            raise HTTPException(400, "Por aqui só se troca quem está sem ciente no prazo (e antes do fim da "
-                                     "gravação). Para outras trocas, use a Agenda.")
+        motivo = _motivo_troca(s, at, t)
+        if not motivo:
+            raise HTTPException(400, "Por aqui só se troca quem está sem ciente no prazo ou não pode mais fazer a "
+                                     "gravação (e antes do fim dela). Para outras trocas, use a Agenda.")
         novo = s.get(Usuario, dados.operador_id)
         if not novo or not novo.ativo:
             raise HTTPException(400, "Essa pessoa não existe ou está desativada.")
@@ -536,12 +563,12 @@ async def trocar_operador(at_id: int, dados: Troca, u: Usuario = Depends(so_chef
         if outra:
             raise HTTPException(409, f"{novo.nome} {outra}: ninguém opera duas salas ao mesmo tempo.")
         antigo = at.operador.nome
-        escala.sair(s, at, ag, "sem ciente no prazo — o admin passou para outra pessoa")
+        escala.sair(s, at, ag, f"{motivo} — o admin passou para outra pessoa")
         ag.atribuicoes.remove(at)
         ag.atribuicoes.append(Atribuicao(operador_id=novo.id, estado="confirmada", origem="manual", turno=turno))
         s.flush()
         s.add(Historico(usuario_id=u.id, texto=f"{u.nome} trocou {antigo} por {novo.nome} em {ag.sala_nome} "
-                                               f"{t.inicio:%d/%m %H:%M} (sem ciente no prazo)"))
+                                               f"{t.inicio:%d/%m %H:%M} ({motivo})"[:500]))
         return _agendamento(ag)
 
 

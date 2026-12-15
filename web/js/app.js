@@ -425,7 +425,7 @@ function chipCiente(at) {
   return `<span class="chip">aguardando ciente${at.ciente_prazo ? ' · até ' + esc(quandoCurto(at.ciente_prazo)) : ''}</span>`;
 }
 
-// tira quem não deu ciente e passa para outra pessoa (o próximo da fila vem sugerido)
+// tira quem não deu ciente ou não pode mais fazer a gravação e passa para outra pessoa (o próximo da fila vem sugerido)
 async function trocarOperador(atId, depois) {
   const t = await tentar(() => api('GET', `/api/atribuicoes/${atId}/troca`));
   if (!t) return;
@@ -433,7 +433,7 @@ async function trocarOperador(atId, depois) {
     ${c.bloqueado ? '⛔ ' : c.apto ? '' : '⚠ '}${esc(c.nome)} (N${c.nivel})${c.bloqueado ? ' — ' + esc(c.outra_sala) : c.apto ? '' : ' — ' + esc(c.motivo)}</option>`;
   modal(`<h2>Trocar operador</h2>
     <p class="muted">${esc(diaCurto(t.inicio))} · ${hm(t.inicio)}–${hm(t.fim)} · ${esc(t.sala || '')}${t.cliente ? ' · ' + esc(t.cliente) : ''}</p>
-    <p>Tirar <b>${esc(t.atual)}</b> (sem ciente no prazo) e passar para:</p>
+    <p>Tirar <b>${esc(t.atual)}</b>${t.motivo ? ` (${esc(t.motivo)})` : ''} e passar para:</p>
     ${t.candidatos.length ? `<select id="troca-novo" style="width:100%">${t.sugestao ? '' : '<option value="">— escolha —</option>'}${t.candidatos.map(opcao).join('')}</select>
       <p class="small muted" style="margin-top:8px">${t.sugestao ? `Sugestão: <b>${esc(t.sugestao.nome)}</b>, o próximo da fila que está livre e tem o nível.` : 'Ninguém da fila está livre e com o nível; escolher alguém marcado com ⚠ é por sua conta.'}
       ${esc(t.atual)} recebe o aviso de que saiu da agenda.</p>`
@@ -583,11 +583,11 @@ async function telaEscalas() {
       </tbody></table></div></div>` : ''}
     ${d.trocar.length ? `<div class="card cancel-alerta painel">
       <h2>Precisa trocar operador <span class="chip r">${d.trocar.length}</span></h2>
-      <p class="small muted">A pessoa lançou um imprevisto depois de confirmada. Ela continua escalada até você trocar.</p>
+      <p class="small muted">A reserva mudou no Conexa (horário, estúdio ou tipo) ou a pessoa lançou um imprevisto, e ela não pode mais fazer a gravação. Continua escalada até você trocar — a troca já sugere o próximo da fila.</p>
       <div class="tablewrap"><table><tbody>${d.trocar.map(x => `<tr>
         <td class="quando"><b>${esc(diaCurto(x.inicio))}</b></td><td class="mono">${hm(x.inicio)}–${hm(x.fim)}</td>
-        <td>${esc(x.sala || '—')}</td><td class="cli">${esc(x.operador)} · ${esc(x.cliente || '—')}<br><span class="small muted">${esc(x.imprevisto)}</span></td>
-        <td><a class="btn ghost sm" href="#/agenda?data=${x.inicio.slice(0, 10)}">Trocar na agenda</a></td></tr>`).join('')}
+        <td>${esc(x.sala || '—')}</td><td class="cli">${esc(x.operador)} · ${esc(x.cliente || '—')}<br><span class="small muted">${esc(x.motivo)}</span></td>
+        <td><button class="btn sm" data-troca="${x.atribuicao_id}">Trocar operador</button></td></tr>`).join('')}
       </tbody></table></div></div>` : ''}
     ${d.sem_operador.length ? `<div class="card falta painel">
       <h2>Sem operador <span class="chip y">${d.sem_operador.length}</span></h2>
