@@ -520,10 +520,16 @@ async function telaAgenda() {
   $app.querySelector('#dia').onchange = e => e.target.value && ir(e.target.value);
   $app.querySelector('#hoje').onclick = () => ir(hojeISO());
   $app.querySelector('#sync').onclick = async e => {
-    e.target.disabled = true; e.target.textContent = 'Sincronizando…';
+    e.target.disabled = true; e.target.textContent = 'Atualizando…';
     const r = await tentar(() => api('POST', '/api/conexa/sincronizar'));
-    if (r) r.ok ? toast(`Conexa: ${r.total} reserva(s), ${r.novos} nova(s), ${r.alterados} alterada(s), ${r.cancelados} cancelada(s)` +
-      (r.atribuidos !== undefined ? ` · ${r.atribuidos} operador(es) sugerido(s)` : '')) : toast(r.erro, true);
+    if (r) {
+      // o botão sempre divide de novo os próximos dias, mesmo se o Conexa não responder (usa o que já tem)
+      const div = r.erro_divisao ? ` · ${r.erro_divisao}` : r.atribuidos !== undefined
+        ? ` · divisão: ${r.atribuidos} operador(es) ${d.modo === 'automatico' ? 'escalado(s)' : 'sugerido(s)'}` +
+          (r.sem_operador ? `, ${r.sem_operador} sem ninguém disponível` : '') : '';
+      r.ok ? toast(`Conexa atualizado: ${r.total} reserva(s), ${r.novos} nova(s), ${r.alterados} alterada(s), ${r.cancelados} cancelada(s)` + div, !!r.erro_divisao)
+        : toast(`${r.erro}${div ? ' — dividido com as reservas que já estavam no app' + div : ''}`, true);
+    }
     telaAgenda();
   };
   $app.querySelector('#novo').onclick = () => formGravacao();

@@ -1213,12 +1213,19 @@ async def gravar_config(dados: dict, u: Usuario = Depends(so_chefe)):
 
 @app.post("/api/conexa/sincronizar")
 async def sincronizar_agora(u: Usuario = Depends(so_chefe)):
-    r = await conexa.sincronizar()
-    if r.get("ok") and ajustes.ler("distribuir_ao_sincronizar") == "1":
+    """Botão "Puxar do Conexa": sempre lê de novo (espera uma leitura em andamento) e sempre divide os próximos dias
+    e trata as mudanças — mesmo com a divisão automática desligada ou o Conexa fora do ar (usa o que já tem)."""
+    r = await conexa.sincronizar(esperar=True)
+    try:
         dist = await asyncio.to_thread(distribuir_proximos_dias, u.id)
-        escala.registrar_automatico(dist)
-        r["atribuidos"] = sum(len(d["atribuidos"]) for d in dist)
-        r["sem_operador"] = sum(len(d["sem_operador"]) for d in dist)
+    except Exception as e:
+        log.exception("erro na divisão pelo botão")
+        escala.registrar_automatico(erro=f"{type(e).__name__}: {e}")
+        r["erro_divisao"] = "A divisão falhou — veja os logs do servidor."
+        return r
+    escala.registrar_automatico(dist)
+    r["atribuidos"] = sum(len(d["atribuidos"]) for d in dist)
+    r["sem_operador"] = sum(len(d["sem_operador"]) for d in dist)
     return r
 
 

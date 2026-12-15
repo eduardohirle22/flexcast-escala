@@ -8,6 +8,7 @@ Operações nomeadas (modeladas pelo operador do gwapi; ver docs/solicitacao-gwa
 A descrição da reserva é guardada inteira (com contatos) para o operador escalado e os chefes (ADR-008);
 nada dela vai para logs ou histórico.
 """
+import asyncio
 import logging
 import re
 from datetime import datetime, timedelta
@@ -122,11 +123,17 @@ async def _nomes_clientes(gw, ids: set[int]) -> dict[int, str]:
     return nomes
 
 
-async def sincronizar(transport: httpx.AsyncBaseTransport | None = None) -> dict:
-    """Lê as reservas de hoje até hoje + N dias (gwapi ou API direta) e atualiza o banco. Devolve um resumo."""
+async def sincronizar(transport: httpx.AsyncBaseTransport | None = None, esperar: bool = False) -> dict:
+    """Lê as reservas de hoje até hoje + N dias (gwapi ou API direta) e atualiza o banco. Devolve um resumo.
+    esperar=True (botão do admin): se outra leitura estiver em andamento, espera ela terminar e lê de novo."""
     if CONEXA_FONTE == "nenhuma":
         return {"ok": False, "erro": "Leitura do Conexa desligada neste servidor (CONEXA_FONTE=nenhuma). "
                                      "Quando a chave do gwapi ou o token sair, troque no .env e faça novo deploy."}
+    if esperar:
+        for _ in range(600):  # até 2 min (cada leitura tem timeout próprio)
+            if not estado["rodando"]:
+                break
+            await asyncio.sleep(0.2)
     if estado["rodando"]:
         return {"ok": False, "erro": "Sincronização já em andamento."}
     estado["rodando"] = True
