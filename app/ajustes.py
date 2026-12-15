@@ -50,20 +50,38 @@ PADROES: dict[str, str] = {
         "Apagar do disco D da máquina em que a gravação foi realizada ou do SSD (Studio Flex)",
         "Enviar o link do drive aqui na demanda",
     ], ensure_ascii=False),
-    # modelos de e-mail para o cliente (botão "Copiar e-mail" na tela da gravação)
-    "email_envio": ("Segue link de envio do material produzido na FlexCast. Lembramos que os arquivos ficarão "
-                    "disponíveis por 15 dias nesta pasta. Recomendamos o download imediato. Qualquer dúvida, "
-                    "estamos à disposição."),
-    "email_lembrete": ("Relembro-vos do link de envio do material produzido na FlexCast. Lembramos que os arquivos "
-                       "ficarão disponíveis por 15 dias nesta pasta. Recomendamos o download imediato. Qualquer "
-                       "dúvida, estamos à disposição."),
+    # modelos de e-mail para o cliente (botão "Copiar" na tela da gravação preenche {cliente}, {data} e {link})
+    "email_envio": ("Olá, {cliente}!\n\n"
+                    "Obrigado por gravar com a FlexCast. O material da gravação de {data} já está disponível "
+                    "neste link:\n{link}\n\n"
+                    "Os arquivos ficam disponíveis por 15 dias. Recomendamos fazer o download o quanto antes.\n\n"
+                    "Qualquer dúvida, estamos à disposição.\nEquipe FlexCast"),
+    "email_lembrete": ("Olá, {cliente}!\n\n"
+                       "Passando para lembrar que o material da gravação de {data} continua disponível "
+                       "neste link:\n{link}\n\n"
+                       "Os arquivos ficam disponíveis por 15 dias a partir do envio. Se ainda não fez o download, "
+                       "recomendamos fazer o quanto antes.\n\n"
+                       "Qualquer dúvida, estamos à disposição.\nEquipe FlexCast"),
+}
+
+
+# textos padrão antigos: quem salvou Ajustes sem mexer neles guardou o padrão de então; esses passam a ver o novo
+_PADROES_ANTIGOS = {
+    "email_envio": "Segue link de envio do material produzido na FlexCast. Lembramos que os arquivos ficarão "
+                   "disponíveis por 15 dias nesta pasta. Recomendamos o download imediato. Qualquer dúvida, "
+                   "estamos à disposição.",
+    "email_lembrete": "Relembro-vos do link de envio do material produzido na FlexCast. Lembramos que os arquivos "
+                      "ficarão disponíveis por 15 dias nesta pasta. Recomendamos o download imediato. Qualquer "
+                      "dúvida, estamos à disposição.",
 }
 
 
 def ler(chave: str) -> str:
     with sessao() as s:
         a = s.get(Ajuste, chave)
-        return a.valor if a else PADROES.get(chave, "")
+        if not a or (chave in _PADROES_ANTIGOS and a.valor.strip() == _PADROES_ANTIGOS[chave]):
+            return PADROES.get(chave, "")
+        return a.valor
 
 
 def ler_int(chave: str) -> int:

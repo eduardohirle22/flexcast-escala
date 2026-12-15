@@ -313,6 +313,13 @@ const PASSOS_GRAVACAO = [
   'Apagar os arquivos do disco D (máquina da gravação) para que fiquem só no storage.',
 ];
 
+// e-mail para o cliente: troca as marcas pelo nome do cliente, a data da gravação e o link do Drive do checklist
+function preencherEmail(texto, g) {
+  const data = new Date(g.inicio.slice(0, 10) + 'T12:00:00').toLocaleDateString('pt-BR');
+  const link = (g.checklist && g.checklist.link_drive) || '[link do Drive]';
+  return String(texto || '').replaceAll('{cliente}', g.cliente || 'cliente').replaceAll('{data}', data).replaceAll('{link}', link);
+}
+
 async function copiar(texto) {
   try { await navigator.clipboard.writeText(texto); }
   catch {
@@ -388,8 +395,9 @@ function desenharGravacao(g) {
         </section>
         <section class="card painel">
           <h2>E-mail para o cliente</h2>
-          <div class="email-modelo"><b>Envio</b><p>${esc(g.email_envio)}</p><button class="btn ghost sm" data-copiar="envio">Copiar e-mail de envio</button></div>
-          <div class="email-modelo"><b>Lembrete</b><p>${esc(g.email_lembrete)}</p><button class="btn ghost sm" data-copiar="lembrete">Copiar lembrete</button></div>
+          ${ck.link_drive ? '' : '<p class="small muted">Coloque o link do Drive no checklist para ele entrar no e-mail.</p>'}
+          <div class="email-modelo"><b>Envio</b><p>${esc(preencherEmail(g.email_envio, g))}</p><button class="btn ghost sm" data-copiar="envio">Copiar e-mail de envio</button></div>
+          <div class="email-modelo"><b>Lembrete</b><p>${esc(preencherEmail(g.email_lembrete, g))}</p><button class="btn ghost sm" data-copiar="lembrete">Copiar lembrete</button></div>
         </section>
       </aside>
     </div>` : `<div class="note">Esta gravação não tem checklist (cancelada, só espaço ou bloqueio).</div>
@@ -412,7 +420,8 @@ function desenharGravacao(g) {
   $app.querySelector('#reabrir')?.addEventListener('click', async () => {
     if (confirm('Reabrir o checklist desta gravação?')) acao('POST', '/reabrir');
   });
-  $app.querySelectorAll('[data-copiar]').forEach(b => b.onclick = () => copiar(b.dataset.copiar === 'envio' ? g.email_envio : g.email_lembrete));
+  $app.querySelectorAll('[data-copiar]').forEach(b => b.onclick = () =>
+    copiar(b.dataset.copiar === 'envio' ? preencherEmail(g.email_envio, g) : preencherEmail(g.email_lembrete, g)));
 }
 
 // ------------------------------------------------------------ prazo do ciente e troca de operador
@@ -1204,9 +1213,10 @@ async function telaConfig() {
         <textarea name="checklist_itens" rows="12" style="width:100%">${esc((() => { try { return JSON.parse(c.checklist_itens || '[]').join('\n'); } catch { return ''; } })())}</textarea></div>
       <p class="small muted">Mudar a lista vale para as próximas gravações; checklist já começado mantém os itens que tinha.</p>
       <div class="field"><label>E-mail de envio do material (botão “Copiar e-mail” na gravação)</label>
-        <textarea name="email_envio" rows="4" style="width:100%">${esc(c.email_envio)}</textarea></div>
+        <textarea name="email_envio" rows="9" style="width:100%">${esc(c.email_envio)}</textarea></div>
       <div class="field"><label>E-mail de lembrete</label>
-        <textarea name="email_lembrete" rows="4" style="width:100%">${esc(c.email_lembrete)}</textarea></div>
+        <textarea name="email_lembrete" rows="9" style="width:100%">${esc(c.email_lembrete)}</textarea></div>
+      <p class="small muted">Ao copiar na tela da gravação, {cliente}, {data} e {link} viram o nome do cliente, a data da gravação e o link do Drive do checklist.</p>
       <div class="row"><span class="grow"></span><button class="btn">Salvar</button></div>
     </form>
     </div>
