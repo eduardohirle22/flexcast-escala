@@ -243,7 +243,7 @@ async def concluir_login(code: str, state: str, cookie_oidc: str | None) -> str:
     elif ROLE_OPERADOR in roles:
         papel = "operador"
     else:
-        raise ErroLogin(f"sua conta não tem acesso ao FlexCast Escala (peça o grupo com a role "
+        raise ErroLogin(f"sua conta não tem acesso ao FlexCast Agenda (peça o grupo com a role "
                         f"{ROLE_OPERADOR} ou {ROLE_CHEFE})")
     nome = idc.get("name") or idc.get("preferred_username") or idc.get("email") or "Usuário"
     email = (idc.get("email") or acc.get("email") or "").lower()
@@ -259,7 +259,7 @@ async def concluir_login(code: str, state: str, cookie_oidc: str | None) -> str:
         else:
             u.nome, u.email, u.papel = nome, email, papel
         if not u.ativo:
-            raise ErroLogin("seu acesso ao FlexCast Escala foi desativado pelo admin")
+            raise ErroLogin("seu acesso ao FlexCast Agenda foi desativado pelo admin")
         s.flush()
         return _nova_sessao(s, u.id, tokens["id_token"])
 

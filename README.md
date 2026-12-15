@@ -1,4 +1,6 @@
-# FlexCast Escala
+# FlexCast Agenda
+
+> Nome visível do app. Internamente (repositório `flexcast-escala`, deploy, Keycloak, cookies) o nome técnico continua "escala".
 
 Agenda dos estúdios (puxada do Conexa) e escala dos operadores — passo 8 do Mapeamento de Processos
 ("Escalonamento de operador"), sem WhatsApp para perguntar disponibilidade.

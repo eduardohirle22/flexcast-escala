@@ -1,4 +1,4 @@
-"""FlexCast Escala — agenda dos estúdios (Conexa) e escala dos operadores.
+"""FlexCast Agenda — agenda dos estúdios (Conexa) e escala dos operadores.
 
 Login: local (login e senha por pessoa, definidos pelo chefe) ou Keycloak — AUTH_MODO."""
 import asyncio
@@ -72,7 +72,7 @@ async def ciclo_de_vida(_app):
         tarefa.cancel()
 
 
-app = FastAPI(title="FlexCast Escala", lifespan=ciclo_de_vida, docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="FlexCast Agenda", lifespan=ciclo_de_vida, docs_url=None, redoc_url=None, openapi_url=None)
 
 CSP = ("default-src 'self'; img-src 'self' data:; script-src 'self'; "
        "style-src 'self' 'unsafe-inline'; font-src 'self'; "
@@ -163,7 +163,7 @@ def _dia(valor: str | None) -> date:
 def _pagina_erro(msg: str, status=403) -> HTMLResponse:
     import html
     return HTMLResponse(f"""<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>FlexCast Escala</title><link rel="stylesheet" href="/static/css/app.css">
+<title>FlexCast Agenda</title><link rel="stylesheet" href="/static/css/app.css">
 <div class="login"><h1>Não foi possível entrar</h1><p class="muted">{html.escape(msg)}</p>
 <a class="btn" href="/auth/login">Tentar de novo</a></div>""", status_code=status)
 

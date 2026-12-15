@@ -1,4 +1,4 @@
-// FlexCast Escala — interface (sem build). Rotas por hash: #/agenda, #/minha, #/disponibilidade, #/equipe, #/config
+// FlexCast Agenda — interface (sem build). Rotas por hash: #/agenda, #/minha, #/disponibilidade, #/equipe, #/config
 'use strict';
 
 const $app = document.getElementById('app');
@@ -75,7 +75,7 @@ function modal(html, aoMontar) {
 // Keycloak: o servidor faz o fluxo OIDC com o BR Conecta.
 function mostrarLogin() {
   document.getElementById('topbar').hidden = true;
-  const topo = `<div class="brand"><img class="brand-logo" src="/static/img/logo-flexcast.png" alt="FlexCast"><span class="brand-app">Escala</span></div>
+  const topo = `<div class="brand"><img class="brand-logo" src="/static/img/logo-flexcast.png" alt="FlexCast"><span class="brand-app">Agenda</span></div>
       <h1>Agenda de gravações</h1>
       <p class="muted">Agenda dos estúdios e quem opera cada gravação.</p>`;
   if (!LOCAL()) {
@@ -151,9 +151,6 @@ function iniciar() {
   document.getElementById('topbar').hidden = false;
   document.getElementById('quem').textContent = eu.nome;
   document.getElementById('avatar').textContent = iniciais(eu.nome);
-  // operadores são PJ: para eles o app é a "Agenda" (admins continuam vendo "Escala")
-  document.querySelector('#topbar .brand-app').textContent = eu.papel === 'chefe' ? 'Escala' : 'Agenda';
-  document.title = eu.papel === 'chefe' ? 'FlexCast Escala' : 'FlexCast Agenda';
   const bs = document.getElementById('minha-senha');
   bs.hidden = !LOCAL(); bs.onclick = formMinhaSenha;
   navegar();

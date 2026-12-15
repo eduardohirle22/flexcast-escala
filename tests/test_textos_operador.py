@@ -19,6 +19,15 @@ def test_textos_do_operador_nao_falam_em_escala():
     assert "Você não está escalado" not in MAIN
 
 
-def test_topo_do_operador_mostra_agenda():
-    # o rótulo do app no topo vira "Agenda" para quem não é admin
-    assert re.search(r"brand-app'\)\.textContent = eu\.papel === 'chefe' \? 'Escala' : 'Agenda'", JS)
+def test_nome_do_app_e_flexcast_agenda_para_todos():
+    """O nome visível do app é "FlexCast Agenda" (login, topo, janela, instalável, erros)."""
+    arquivos = {
+        "web/index.html": None, "web/js/app.js": None, "web/manifest.webmanifest": None,
+        "app/main.py": None, "app/auth.py": None,
+    }
+    for nome in arquivos:
+        texto = (RAIZ / nome).read_text(encoding="utf-8")
+        assert "FlexCast Escala" not in texto, nome
+        assert 'class="brand-app">Escala<' not in texto, nome
+    assert '"name": "FlexCast Agenda"' in (RAIZ / "web/manifest.webmanifest").read_text(encoding="utf-8")
+    assert '<span class="brand-app">Agenda</span>' in (RAIZ / "web/index.html").read_text(encoding="utf-8")
