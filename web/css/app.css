@@ -74,8 +74,14 @@ a { color: var(--success); text-underline-offset: 3px; }
   content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--green);
   box-shadow: 0 0 0 3px rgba(33,161,121,.16);
 }
-.tabs { display: flex; gap: 2px; flex: 1; align-self: stretch; overflow-x: auto; scrollbar-width: none; }
-.tabs::-webkit-scrollbar { display: none; }
+.tabs { display: flex; gap: 2px; flex: 1; align-self: stretch; min-width: 0; overflow: hidden; }
+/* sem rolagem: faltou espaço, o JS (ajustarMenu) passa para os nomes curtos e, em último caso, só os ícones */
+.tabs.compacto a { padding: 0 10px; gap: 6px; }
+.tabs.compacto a .l { display: none; }
+.tabs.compacto a .c { display: inline; }
+.tabs.compacto a::after { left: 10px; right: 10px; }
+.tabs.icones a { padding: 0 12px; }
+.tabs.icones a .c { display: none; }
 .tabs a {
   position: relative; display: flex; align-items: center; gap: 8px; padding: 0 14px; white-space: nowrap;
   font: 500 13px var(--font-sub); color: var(--text-tertiary); text-decoration: none; transition: color .15s;

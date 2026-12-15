@@ -106,3 +106,18 @@ def test_foto_aparece_no_topo_e_na_equipe():
 
 def TestClientSemLogin():
     return entrar(None)
+
+
+# ------------------------------------------------------------------ menu sem rolagem e nome do perfil
+def test_menu_do_topo_nao_rola():
+    css = (RAIZ / "web/css/app.css").read_text(encoding="utf-8")
+    regra = re.search(r"\n\.tabs \{[^}]*\}", css).group(0)
+    assert "overflow-x: auto" not in regra and "overflow: hidden" in regra, "o menu não pode virar uma faixa que rola"
+    assert "function ajustarMenu" in JS and "'compacto'" in JS and "'icones'" in JS
+    assert ".tabs.compacto a .l { display: none; }" in css and ".tabs.icones a .c { display: none; }" in css
+
+
+def test_perfil_de_quem_opera_se_chama_operacao():
+    assert "'Admin' : 'Operação'" in JS
+    assert ">Operação</option>" in JS
+    assert "'Admin' : 'Operador'" not in JS and ">Operador</option>" not in JS and ">Operador —" not in JS

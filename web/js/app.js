@@ -159,7 +159,7 @@ function abrirPerfil() {
     </form>
     <dl class="perfil-dados">
       ${LOCAL() ? linha('Login', eu.login) : ''}
-      ${linha('Perfil', eu.papel === 'chefe' ? 'Admin' : 'Operador')}
+      ${linha('Perfil', eu.papel === 'chefe' ? 'Admin' : 'Operação')}
       ${eu.opera ? linha('Nível', NIVEIS[eu.nivel]) : ''}
       ${linha('Recebe gravações', eu.opera ? 'Sim' : 'Não')}
       ${linha('Na equipe desde', desde)}
@@ -271,10 +271,25 @@ function navegar() {
   const curto = { agenda: 'Agenda', escalas: 'Escalas', minha: 'Minha', disponibilidade: 'Horários', equipe: 'Equipe', config: 'Ajustes' };
   document.getElementById('tabs').innerHTML = lista.map(([k, n]) =>
     `<a href="#/${k}" class="${k === atual ? 'on' : ''}" title="${n}"><span class="l">${n}</span><span class="c">${curto[k] || n}</span></a>`).join('');
+  ajustarMenu();
   if (gravacao) return telaGravacao(+gravacao);
   ({ agenda: telaAgenda, escalas: telaEscalas, minha: telaMinha, disponibilidade: telaDisponibilidade, equipe: telaEquipe, config: telaConfig })[atual]();
 }
 window.addEventListener('hashchange', navegar);
+
+// o menu do topo nunca rola: se não couber com os nomes inteiros, usa os curtos; se ainda não couber, só os ícones
+// (o nome inteiro continua no title). No celular o menu fica embaixo, dividido em partes iguais.
+function ajustarMenu() {
+  const m = document.getElementById('tabs');
+  m.classList.remove('compacto', 'icones');
+  if (matchMedia('(max-width: 760px)').matches) return;
+  for (const c of ['compacto', 'icones']) {
+    if (m.scrollWidth <= m.clientWidth) return;
+    m.classList.add(c);
+  }
+}
+let _menuTimer;
+window.addEventListener('resize', () => { clearTimeout(_menuTimer); _menuTimer = setTimeout(ajustarMenu, 80); });
 
 // ------------------------------------------------------------ GRAVAÇÃO (tela completa + checklist)
 function chipChecklist(st) {
@@ -959,7 +974,7 @@ async function telaEquipe() {
         <td><span class="pessoa-nome">${avatarHtml(p, 'sm')}<b>${esc(p.nome)}</b>${p.id === eu.id ? ' <span class="small muted">(você)</span>' : ''}</span></td>
         <td class="mono">${LOCAL() ? (esc(p.login) || '<span class="muted">sem login</span>') : esc(p.email)}</td>
         <td>${esc(p.telefone) || '<span class="muted">—</span>'}</td>
-        <td>${p.nivel}</td><td>${p.papel === 'chefe' ? '<span class="chip g">Admin</span>' : 'Operador'}</td>
+        <td>${p.nivel}</td><td>${p.papel === 'chefe' ? '<span class="chip g">Admin</span>' : 'Operação'}</td>
         <td>${p.opera ? 'sim' : 'não'}</td>
         <td><span class="chip ${p.ativo ? 'g' : 'r'}">${p.ativo ? 'Ativo' : 'Desativado'}</span></td>
         <td class="acoes"><button class="btn ghost sm" data-ed="${p.id}">Editar</button>
@@ -1025,7 +1040,7 @@ function formNovaPessoa() {
         <div class="small muted">3 a 40 letras minúsculas, números, ponto, hífen ou sublinhado.</div></div>
       ${campoSenha('senha', 'Senha inicial (mínimo 8 caracteres)')}
       <div class="field"><label>Papel</label><select name="papel">
-        <option value="operador">Operador — vê a própria escala e a disponibilidade</option>
+        <option value="operador">Operação — vê a própria agenda e a disponibilidade</option>
         <option value="chefe">Admin — monta a escala e cadastra a equipe</option></select></div>
       <div class="field"><label>Nível</label><select name="nivel">${opcoesNivel(1)}</select>
         <ul class="niveis-ajuda" data-ajuda-nivel></ul></div>
@@ -1082,11 +1097,11 @@ function formPessoa(p) {
   modal(`
     <h2>${esc(p.nome)}</h2>
     ${LOCAL() ? `<p class="small muted" style="margin-top:-8px">login <span class="mono">${esc(p.login) || '—'}</span></p>`
-    : `<p class="small muted" style="margin-top:-8px">${esc(p.email)} · ${p.papel === 'chefe' ? 'Admin' : 'Operador'} (definido no Keycloak)</p>`}
+    : `<p class="small muted" style="margin-top:-8px">${esc(p.email)} · ${p.papel === 'chefe' ? 'Admin' : 'Operação'} (definido no Keycloak)</p>`}
     <form id="fp">
       ${LOCAL() ? `<div class="field"><label>Nome</label><input name="nome" value="${esc(p.nome)}" required maxlength="120"></div>
       <div class="field"><label>Papel</label><select name="papel" ${p.id === eu.id ? 'disabled' : ''}>
-        <option value="operador" ${p.papel === 'operador' ? 'selected' : ''}>Operador</option>
+        <option value="operador" ${p.papel === 'operador' ? 'selected' : ''}>Operação</option>
         <option value="chefe" ${p.papel === 'chefe' ? 'selected' : ''}>Admin</option></select></div>` : ''}
       <div class="field"><label>WhatsApp (com DDD)</label><input name="telefone" value="${esc(p.telefone)}" placeholder="62 99999-0000"></div>
       <div class="field"><label>Nível</label><select name="nivel">${opcoesNivel(p.nivel)}</select>
