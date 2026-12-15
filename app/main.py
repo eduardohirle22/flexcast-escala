@@ -2,13 +2,17 @@
 
 Login: local (login e senha por pessoa, definidos pelo chefe) ou Keycloak — AUTH_MODO."""
 import asyncio
+import base64
+import binascii
 import logging
+import hashlib
 import math
+import re
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -97,7 +101,8 @@ async def cabecalhos(request: Request, call_next):
 def _usuario(u: Usuario) -> dict:
     return {"id": u.id, "nome": u.nome, "email": u.email, "papel": u.papel, "opera": u.opera,
             "nivel": u.nivel, "telefone": u.telefone, "ativo": u.ativo, "login": u.login or "",
-            "tem_senha": bool(u.senha_hash), "prioridade": u.prioridade or 0}
+            "tem_senha": bool(u.senha_hash), "prioridade": u.prioridade or 0,
+            "foto": hashlib.sha1(u.foto.encode()).hexdigest()[:10] if u.foto else ""}
 
 
 def _agendamento(ag: Agendamento, sit: escala.Situacao | None = None, s=None) -> dict:
@@ -236,6 +241,100 @@ async def auth_logout(request: Request):
 async def me(u: Usuario = Depends(usuario_atual)):
     criado = u.criado_em.isoformat() if u.criado_em else None
     return {**_usuario(u), "auth_modo": AUTH_MODO, "criado_em": criado}
+
+
+class MeuContato(BaseModel):
+    email: str | None = Field(None, max_length=200)
+    telefone: str | None = Field(None, max_length=40)
+
+
+_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_TELEFONE = re.compile(r"^[0-9 ()+.\-]+$")
+
+
+@app.put("/api/me")
+async def editar_meu_contato(dados: MeuContato, u: Usuario = Depends(usuario_atual)):
+    """A própria pessoa corrige e-mail e telefone; nome, perfil, nível e login continuam com o admin."""
+    email = dados.email.strip().lower() if dados.email is not None else None
+    telefone = dados.telefone.strip() if dados.telefone is not None else None
+    if email is not None and AUTH_MODO != "local":
+        raise HTTPException(400, "Com o BR Conecta, o e-mail vem da sua conta corporativa e não muda por aqui.")
+    if email and not _EMAIL.match(email):
+        raise HTTPException(400, "E-mail inválido.")
+    if telefone and (not _TELEFONE.match(telefone) or not 10 <= len(re.sub(r"\D", "", telefone)) <= 13):
+        raise HTTPException(400, "Telefone inválido: use DDD e número, por exemplo 62 99999-0000.")
+    with sessao() as s:
+        eu = s.get(Usuario, u.id)
+        mudou = False
+        if email is not None and email != eu.email:
+            eu.email, mudou = email, True
+        if telefone is not None and telefone != eu.telefone:
+            eu.telefone, mudou = telefone, True
+        if mudou:  # o histórico registra que mudou, sem guardar o contato
+            s.add(Historico(usuario_id=u.id, texto=f"{eu.nome} atualizou o próprio contato"))
+        s.flush()
+        return {**_usuario(eu), "auth_modo": AUTH_MODO,
+                "criado_em": eu.criado_em.isoformat() if eu.criado_em else None}
+
+
+class MinhaFoto(BaseModel):
+    foto: str = Field(max_length=400_000)
+
+
+# tipo declarado -> como os bytes começam (SVG fica de fora: pode carregar script)
+_FOTO_TIPOS = {"image/jpeg": (b"\xff\xd8\xff",), "image/png": (b"\x89PNG\r\n\x1a\n",),
+               "image/webp": (b"RIFF",)}
+FOTO_MAX_BYTES = 200_000
+
+
+def _ler_foto(data_url: str) -> tuple[str, bytes]:
+    m = re.fullmatch(r"data:(image/[a-z]+);base64,([A-Za-z0-9+/=]+)", data_url or "")
+    if not m or m.group(1) not in _FOTO_TIPOS:
+        raise ValueError("Envie uma foto JPG, PNG ou WebP.")
+    try:
+        dados = base64.b64decode(m.group(2), validate=True)
+    except (binascii.Error, ValueError):
+        raise ValueError("Não consegui ler essa foto.")
+    if len(dados) > FOTO_MAX_BYTES:
+        raise ValueError("A foto ficou grande demais. Tente outra.")
+    if not dados.startswith(_FOTO_TIPOS[m.group(1)]) or (m.group(1) == "image/webp" and dados[8:12] != b"WEBP"):
+        raise ValueError("Esse arquivo não é uma foto válida.")
+    return m.group(1), dados
+
+
+@app.put("/api/me/foto")
+async def trocar_minha_foto(dados: MinhaFoto, u: Usuario = Depends(usuario_atual)):
+    try:
+        _ler_foto(dados.foto)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    with sessao() as s:
+        eu = s.get(Usuario, u.id)
+        eu.foto = dados.foto
+        s.flush()
+        return {"foto": _usuario(eu)["foto"]}
+
+
+@app.delete("/api/me/foto")
+async def remover_minha_foto(u: Usuario = Depends(usuario_atual)):
+    with sessao() as s:
+        s.get(Usuario, u.id).foto = ""
+    return {"foto": ""}
+
+
+@app.get("/api/usuarios/{uid}/foto")
+async def foto_do_usuario(uid: int, u: Usuario = Depends(usuario_atual)):
+    """A pessoa vê a própria foto; o admin vê a de todos."""
+    if uid != u.id and u.papel != "chefe":
+        raise HTTPException(403, "Sem acesso.")
+    with sessao() as s:
+        alvo = s.get(Usuario, uid)
+        foto = alvo.foto if alvo else ""
+    if not foto:
+        raise HTTPException(404, "Sem foto.")
+    tipo, dados = _ler_foto(foto)
+    return Response(dados, media_type=tipo, headers={"Cache-Control": "private, max-age=86400",
+                                                      "X-Content-Type-Options": "nosniff"})
 
 
 class TrocaSenha(BaseModel):
@@ -381,7 +480,7 @@ async def escala_equipe(inicio: str | None = None, dias: int = 7, pessoa: int | 
             pessoas = [p for p in pessoas if p.id == pessoa]
         pessoas.sort(key=lambda p: (p.papel == "chefe", p.prioridade, p.nome))
         return {"inicio": dia.isoformat(), "dias": dias,
-                "pessoas": [{"id": p.id, "nome": p.nome, "papel": p.papel, "nivel": p.nivel,
+                "pessoas": [{"id": p.id, "nome": p.nome, "papel": p.papel, "nivel": p.nivel, "foto": _usuario(p)["foto"],
                              "minutos": minutos.get(p.id, 0), "itens": por_pessoa.get(p.id, [])} for p in pessoas],
                 "sem_operador": sem_operador if pessoa is None else [], "trocar": trocar,
                 "checklist_pendente": pendentes, "sem_ciente": sem_ciente}

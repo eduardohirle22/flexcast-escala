@@ -136,22 +136,35 @@ function formMinhaSenha() {
   });
 }
 
-// Meu perfil: só para ver (quem corrige os dados é o admin, em Equipe), com Trocar senha e Sair
+// Meu perfil: a pessoa vê seus dados, troca a foto e corrige e-mail e telefone
+// (nome, perfil, nível e login continuam com o admin, em Equipe); Trocar senha e Sair também ficam aqui
 function abrirPerfil() {
   const desde = eu.criado_em ? new Date(eu.criado_em).toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' }) : '';
   const linha = (rotulo, valor) => `<div><dt>${rotulo}</dt><dd>${valor ? esc(valor) : '<span class="muted">não informado</span>'}</dd></div>`;
-  modal(`<div class="perfil-topo"><span class="avatar grande">${esc(iniciais(eu.nome))}</span>
-      <div><h2>Meu perfil</h2><div class="perfil-nome">${esc(eu.nome)}</div></div></div>
+  const emailEditavel = LOCAL();
+  modal(`<div class="perfil-topo"><span data-foto>${avatarHtml(eu, 'grande')}</span>
+      <div><h2>Meu perfil</h2><div class="perfil-nome">${esc(eu.nome)}</div>
+        <div class="row perfil-foto">
+          <label class="btn ghost sm">${eu.foto ? 'Trocar foto' : 'Pôr foto'}<input type="file" accept="image/jpeg,image/png,image/webp" hidden data-arquivo></label>
+          <button class="btn ghost sm" type="button" data-sem-foto ${eu.foto ? '' : 'hidden'}>Remover foto</button>
+        </div></div></div>
+    <form class="perfil-contato" data-contato>
+      <div class="field"><label for="p-email">E-mail</label>
+        ${emailEditavel
+          ? `<input id="p-email" name="email" type="email" maxlength="200" autocomplete="email" value="${esc(eu.email || '')}">`
+          : `<div class="fixo">${esc(eu.email) || '<span class="muted">não informado</span>'} <span class="small muted">(vem do BR Conecta)</span></div>`}</div>
+      <div class="field"><label for="p-tel">Telefone (WhatsApp)</label>
+        <input id="p-tel" name="telefone" type="tel" maxlength="40" autocomplete="tel" placeholder="62 99999-0000" value="${esc(eu.telefone || '')}"></div>
+      <div class="row" style="justify-content:flex-end"><button class="btn sm" data-salvar>Salvar contato</button></div>
+    </form>
     <dl class="perfil-dados">
       ${LOCAL() ? linha('Login', eu.login) : ''}
-      ${linha('E-mail', eu.email)}
-      ${linha('Telefone', eu.telefone)}
       ${linha('Perfil', eu.papel === 'chefe' ? 'Admin' : 'Operador')}
       ${eu.opera ? linha('Nível', NIVEIS[eu.nivel]) : ''}
       ${linha('Recebe gravações', eu.opera ? 'Sim' : 'Não')}
       ${linha('Na equipe desde', desde)}
     </dl>
-    <p class="small muted">Algum dado errado? Peça ao admin da operação para corrigir.</p>
+    <p class="small muted">Nome, perfil, nível e login: peça ao admin da operação para mudar.</p>
     <div class="row perfil-acoes">
       ${LOCAL() ? '<button class="btn ghost" type="button" data-senha>Trocar senha</button>' : ''}
       <a class="btn ghost" href="/auth/logout">Sair</a>
@@ -160,6 +173,33 @@ function abrirPerfil() {
     m.querySelector('[data-fechar]').onclick = fechar;
     const bs = m.querySelector('[data-senha]');
     if (bs) bs.onclick = () => { fechar(); formMinhaSenha(); };
+    const atualizarFoto = () => {
+      m.querySelector('[data-foto]').innerHTML = avatarHtml(eu, 'grande');
+      m.querySelector('[data-arquivo]').parentElement.firstChild.textContent = eu.foto ? 'Trocar foto' : 'Pôr foto';
+      m.querySelector('[data-sem-foto]').hidden = !eu.foto;
+      mostrarQuem();
+    };
+    m.querySelector('[data-arquivo]').onchange = async e => {
+      const arq = e.target.files[0]; e.target.value = '';
+      if (!arq) return;
+      let foto;
+      try { foto = await redimensionarFoto(arq); } catch (err) { return toast(err.message, true); }
+      const r = await tentar(() => api('PUT', '/api/me/foto', { foto }));
+      if (r) { eu.foto = r.foto; atualizarFoto(); toast('Foto atualizada.'); }
+    };
+    m.querySelector('[data-sem-foto]').onclick = async () => {
+      if (await tentar(() => api('DELETE', '/api/me/foto'))) { eu.foto = ''; atualizarFoto(); toast('Foto removida.'); }
+    };
+    const f = m.querySelector('[data-contato]');
+    f.onsubmit = async e => {
+      e.preventDefault();
+      const b = f.querySelector('[data-salvar]'); b.disabled = true;
+      const dados = { telefone: f.telefone.value };
+      if (f.email) dados.email = f.email.value;
+      const r = await tentar(() => api('PUT', '/api/me', dados));
+      b.disabled = false;
+      if (r) { eu = { ...eu, ...r }; f.telefone.value = eu.telefone; if (f.email) f.email.value = eu.email; toast('Contato salvo.'); }
+    };
   });
 }
 
@@ -174,13 +214,49 @@ function iniciais(nome) {
   return ((p[0] || '')[0] + (p.length > 1 ? p[p.length - 1][0] : '')).toUpperCase();
 }
 
-function iniciar() {
-  document.getElementById('topbar').hidden = false;
+// foto de perfil (ou as iniciais, se não tiver); o ?v= troca o endereço quando a foto muda
+function avatarHtml(p, classe = '') {
+  const ini = esc(iniciais(p.nome));
+  return p.foto
+    ? `<span class="avatar ${classe}"><img src="/api/usuarios/${p.id}/foto?v=${encodeURIComponent(p.foto)}" alt="">${ini}</span>`
+    : `<span class="avatar ${classe}">${ini}</span>`;
+}
+
+// o navegador reduz a foto (quadrada, 256x256, JPEG) antes de enviar
+// foto que não carrega some e deixa as iniciais aparecerem (sem onerror inline: a CSP bloqueia)
+document.addEventListener('error', e => { if (e.target.matches?.('.avatar img')) e.target.remove(); }, true);
+
+// lida como data: (a CSP só aceita imagens do próprio site ou data:)
+function redimensionarFoto(arquivo, lado = 256) {
+  return new Promise((ok, falha) => {
+    if (!/^image\/(jpeg|png|webp|gif|heic|heif)$/.test(arquivo.type)) return falha(new Error('Escolha uma foto (JPG, PNG ou WebP).'));
+    const leitor = new FileReader(), img = new Image();
+    leitor.onerror = () => falha(new Error('Não consegui abrir essa imagem.'));
+    leitor.onload = () => { img.src = leitor.result; };
+    img.onload = () => {
+      const c = document.createElement('canvas'); c.width = c.height = lado;
+      const menor = Math.min(img.naturalWidth, img.naturalHeight);
+      const g = c.getContext('2d');
+      g.fillStyle = '#111111'; g.fillRect(0, 0, lado, lado);
+      g.drawImage(img, (img.naturalWidth - menor) / 2, (img.naturalHeight - menor) / 2, menor, menor, 0, 0, lado, lado);
+      ok(c.toDataURL('image/jpeg', 0.85));
+    };
+    img.onerror = () => falha(new Error('Não consegui abrir essa imagem.'));
+    leitor.readAsDataURL(arquivo);
+  });
+}
+
+function mostrarQuem() {
   // nome de quem está logado: completo no computador, só o primeiro nome no celular
   const quem = document.getElementById('quem'), primeiroNome = (eu.nome || '').trim().split(/\s+/)[0];
   quem.innerHTML = `<span class="longo">${esc(eu.nome)}</span><span class="curto">${esc(primeiroNome)}</span>`;
   quem.title = eu.nome;
-  document.getElementById('avatar').textContent = iniciais(eu.nome);
+  document.getElementById('avatar').outerHTML = avatarHtml(eu).replace('<span class="avatar ', '<span id="avatar" class="avatar ');
+}
+
+function iniciar() {
+  document.getElementById('topbar').hidden = false;
+  mostrarQuem();
   document.getElementById('perfil').onclick = abrirPerfil;
   navegar();
 }
@@ -516,7 +592,7 @@ async function telaEscalas() {
       </tbody></table></div></div>` : ''}
     <div class="resumo-equipe">${d.pessoas.map(p => `
       <a class="resumo-pessoa" href="#pessoa-${p.id}">
-        <span class="avatar sm">${esc(iniciais(p.nome))}</span>
+        ${avatarHtml(p, 'sm')}
         <span class="rp-nome">${esc(p.nome)}${p.papel === 'chefe' ? ' <span class="chip">admin</span>' : ''}</span>
         <span class="rp-num">${horas(p.minutos)}</span>
         <span class="rp-sub">${p.itens.filter(i => !i.cancelado).length} gravação(ões)</span>
@@ -524,7 +600,7 @@ async function telaEscalas() {
       </a>`).join('')}</div>
     ${d.pessoas.map(p => `
       <section class="card painel" id="pessoa-${p.id}">
-        <div class="painel-top"><span class="avatar sm">${esc(iniciais(p.nome))}</span>
+        <div class="painel-top">${avatarHtml(p, 'sm')}
           <h2>${esc(p.nome)}</h2><span class="muted small">Nível ${p.nivel}${p.papel === 'chefe' ? ' · admin' : ''}</span>
           <span class="sp"></span><b class="rp-num">${horas(p.minutos)}</b></div>
         ${p.itens.length ? `<div class="tablewrap"><table>
@@ -869,7 +945,7 @@ async function telaEquipe() {
   const naFila = p => p.ativo && p.opera;
   const fila = lista.filter(naFila);  // já vem na ordem da fila
   const nota = LOCAL()
-    ? 'Cadastre cada pessoa com um login e uma senha inicial e passe para ela pessoalmente. Ela pode trocar a senha em “Minha senha”; se esquecer, use “Senha” para definir outra. Admins também têm login próprio.'
+    ? 'Cadastre cada pessoa com um login e uma senha inicial e passe para ela pessoalmente. Ela troca a senha, a foto, o e-mail e o telefone no “Meu perfil” (tocando no nome, no topo); se esquecer, use “Senha” para definir outra. Admins também têm login próprio.'
     : 'Para incluir alguém, coloque a pessoa no grupo do app no Keycloak (BR Conecta): ela aparece aqui no primeiro login. Admin ou operador também é definido lá.';
   $app.innerHTML = `
     <div class="toolbar"><h1>Equipe</h1><span class="grow"></span>${LOCAL() ? '<button class="btn" id="nova">+ Nova pessoa</button>' : ''}</div>
@@ -880,7 +956,7 @@ async function telaEquipe() {
         <td class="fila">${naFila(p) ? `<b>${fila.indexOf(p) + 1}º</b>
           <button class="btn ghost sm" data-sobe="${p.id}" title="Subir na fila" ${fila.indexOf(p) === 0 ? 'disabled' : ''}>↑</button>
           <button class="btn ghost sm" data-desce="${p.id}" title="Descer na fila" ${fila.indexOf(p) === fila.length - 1 ? 'disabled' : ''}>↓</button>` : '<span class="muted">—</span>'}</td>
-        <td><b>${esc(p.nome)}</b>${p.id === eu.id ? ' <span class="small muted">(você)</span>' : ''}</td>
+        <td><span class="pessoa-nome">${avatarHtml(p, 'sm')}<b>${esc(p.nome)}</b>${p.id === eu.id ? ' <span class="small muted">(você)</span>' : ''}</span></td>
         <td class="mono">${LOCAL() ? (esc(p.login) || '<span class="muted">sem login</span>') : esc(p.email)}</td>
         <td>${esc(p.telefone) || '<span class="muted">—</span>'}</td>
         <td>${p.nivel}</td><td>${p.papel === 'chefe' ? '<span class="chip g">Admin</span>' : 'Operador'}</td>

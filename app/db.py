@@ -50,6 +50,8 @@ class Usuario(Base):
     criado_em: Mapped[datetime] = mapped_column(DateTime, default=agora)
     # fila do admin: 1 = primeiro a receber gravações; quem entra vai para o fim
     prioridade: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # foto de perfil como data URL (o navegador já manda reduzida, 256x256); vazio = só as iniciais
+    foto: Mapped[str] = mapped_column(Text, default="", server_default="")
 
 
 class DisponibilidadeSemanal(Base):
@@ -242,6 +244,8 @@ def _migrar():
             con.execute(text("ALTER TABLE agendamentos ADD COLUMN visitantes TEXT DEFAULT ''"))
         if "forcar_operador" not in col_ag:
             con.execute(text("ALTER TABLE agendamentos ADD COLUMN forcar_operador BOOLEAN DEFAULT FALSE"))
+        if "foto" not in colunas:
+            con.execute(text("ALTER TABLE usuarios ADD COLUMN foto TEXT DEFAULT ''"))
         if "login" not in colunas:
             con.execute(text("ALTER TABLE usuarios ADD COLUMN login VARCHAR(60)"))
         if "senha_hash" not in colunas:

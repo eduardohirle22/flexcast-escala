@@ -140,6 +140,33 @@ def test_desativado_nao_entra(gestor):
     assert r.status_code == 401 and "desativado" in r.json()["detail"]
 
 
+def test_pessoa_edita_o_proprio_email_e_telefone(gestor):
+    from app.db import Historico
+    r = gestor.post("/api/usuarios", json={"nome": "Lia Rocha", "login": "lia.rocha", "senha": "senha-da-lia",
+                                           "telefone": "62 90000-0000", "email": "antigo@exemplo.com"})
+    assert r.status_code == 200, r.text
+    op, r = login("lia.rocha", "senha-da-lia")
+    assert r.status_code == 200
+    r = op.put("/api/me", json={"email": "  Lia.Nova@Exemplo.com ", "telefone": " (62) 98888-7777 ",
+                                "papel": "chefe", "nome": "Outro Nome", "nivel": 3})
+    assert r.status_code == 200, r.text
+    me = op.get("/api/me").json()
+    assert me["email"] == "lia.nova@exemplo.com" and me["telefone"] == "(62) 98888-7777"
+    assert me["papel"] == "operador" and me["nome"] == "Lia Rocha" and me["nivel"] == 1  # o resto é do admin
+    # vazio pode (apaga); inválido não
+    assert op.put("/api/me", json={"email": "", "telefone": ""}).status_code == 200
+    assert op.put("/api/me", json={"email": "sem-arroba"}).status_code == 400
+    assert op.put("/api/me", json={"telefone": "123"}).status_code == 400
+    assert op.put("/api/me", json={"telefone": "abc 99999-0000 xyz"}).status_code == 400
+    me = op.get("/api/me").json()
+    assert me["email"] == "" and me["telefone"] == ""
+    # o histórico registra a mudança sem expor o contato
+    with sessao() as s:
+        textos = [h.texto for h in s.query(Historico) if "Lia Rocha" in h.texto and "contato" in h.texto]
+    assert textos and not any("exemplo.com" in x or "98888" in x for x in textos)
+    assert TestClient(app).put("/api/me", json={"telefone": "62 98888-7777"}).status_code == 401
+
+
 def test_limite_de_tentativas(monkeypatch):
     auth._tentativas.clear()
     for _ in range(8):  # regra: 8 erros em 10 minutos bloqueiam
