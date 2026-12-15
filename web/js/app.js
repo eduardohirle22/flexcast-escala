@@ -76,7 +76,7 @@ function modal(html, aoMontar) {
 function mostrarLogin() {
   document.getElementById('topbar').hidden = true;
   const topo = `<div class="brand"><img class="brand-logo" src="/static/img/logo-flexcast.png" alt="FlexCast"><span class="brand-app">Escala</span></div>
-      <h1>Escala de operadores</h1>
+      <h1>Agenda de gravações</h1>
       <p class="muted">Agenda dos estúdios e quem opera cada gravação.</p>`;
   if (!LOCAL()) {
     $app.innerHTML = `<div class="login">${topo}
@@ -137,7 +137,7 @@ function formMinhaSenha() {
 }
 
 function rotas() {
-  const r = [['minha', 'Minha escala'], ['disponibilidade', 'Disponibilidade']];
+  const r = [['minha', 'Minha agenda'], ['disponibilidade', 'Disponibilidade']];
   if (eu.papel === 'chefe') r.unshift(['agenda', 'Agenda'], ['escalas', 'Escala da equipe']), r.push(['equipe', 'Equipe'], ['config', 'Configurações']);
   return r;
 }
@@ -151,6 +151,9 @@ function iniciar() {
   document.getElementById('topbar').hidden = false;
   document.getElementById('quem').textContent = eu.nome;
   document.getElementById('avatar').textContent = iniciais(eu.nome);
+  // operadores são PJ: para eles o app é a "Agenda" (admins continuam vendo "Escala")
+  document.querySelector('#topbar .brand-app').textContent = eu.papel === 'chefe' ? 'Escala' : 'Agenda';
+  document.title = eu.papel === 'chefe' ? 'FlexCast Escala' : 'FlexCast Agenda';
   const bs = document.getElementById('minha-senha');
   bs.hidden = !LOCAL(); bs.onclick = formMinhaSenha;
   navegar();
@@ -367,7 +370,7 @@ async function telaAgenda() {
   $app.querySelector('#refazer').onclick = () => distribuir(true);
   $app.querySelector('#confirmar').onclick = async () => {
     const r = await tentar(() => api('POST', '/api/confirmar-sugestoes', { data: diaAgenda }));
-    if (r) toast(`${r.confirmadas} confirmada(s). Os operadores já veem em "Minha escala".`);
+    if (r) toast(`${r.confirmadas} confirmada(s). Os operadores já veem em "Minha agenda".`);
     telaAgenda();
   };
   ligarCards(d.agendamentos);
@@ -535,8 +538,8 @@ function cardAgendamento(a) {
 }
 
 function mensagemWhats(a) {
-  return `Olá! Você está escalado(a) na FlexCast: ${dataLonga(a.inicio)} ${hm(a.inicio)}–${hm(a.fim)}, ${a.sala}` +
-    `${a.cliente ? ' — ' + a.cliente : ''}${a.tipo ? ' (' + a.tipo + ')' : ''}. Confirme no app de escala, por favor.`;
+  return `Olá! Você tem uma gravação na FlexCast: ${dataLonga(a.inicio)} ${hm(a.inicio)}–${hm(a.fim)}, ${a.sala}` +
+    `${a.cliente ? ' — ' + a.cliente : ''}${a.tipo ? ' (' + a.tipo + ')' : ''}. Confirme no app, por favor.`;
 }
 
 function ligarCards(lista) {
@@ -606,14 +609,14 @@ function formGravacao() {
   });
 }
 
-// ------------------------------------------------------------ MINHA ESCALA (todos)
+// ------------------------------------------------------------ MINHA AGENDA (todos; operadores são PJ: "agenda", não "escala")
 async function telaMinha() {
   $app.innerHTML = '<p class="muted">Carregando…</p>';
   const d = await tentar(() => api('GET', '/api/minha-escala?dias=21'));
   if (!d) return;
   const porDia = {};
   d.agendamentos.forEach(a => (porDia[a.inicio.slice(0, 10)] ||= []).push(a));
-  $app.innerHTML = `<h1>Minha escala</h1>
+  $app.innerHTML = `<h1>Minha agenda</h1>
     <p class="muted small">Gravações confirmadas para você nas próximas 3 semanas. Toque numa gravação para ver tudo e preencher o checklist; “Estou ciente” avisa o admin que você viu.</p>
     ${(d.checklist_pendente || []).length ? `<div class="card falta painel">
       <h2>Checklist pendente <span class="chip y">${d.checklist_pendente.length}</span></h2>
@@ -621,7 +624,7 @@ async function telaMinha() {
       ${d.checklist_pendente.map(x => `<a class="pendente-linha" href="#/gravacao/${x.id}">
         <b>${esc(diaCurto(x.inicio))} ${hm(x.inicio)}–${hm(x.fim)}</b> <span>${esc(x.sala)} · ${esc(x.cliente || '—')}</span>
         ${chipChecklist(x.checklist)}</a>`).join('')}</div>` : ''}
-    ${(d.saidas || []).map(x => `<div class="aviso-mudanca saida"><b>Saiu da escala</b> ${esc(x.texto)}
+    ${(d.saidas || []).map(x => `<div class="aviso-mudanca saida"><b>Saiu da agenda</b> ${esc(x.texto)}
       <button class="btn sm" data-saida="${x.id}">Entendi</button></div>`).join('')}
     ${Object.keys(porDia).length ? Object.entries(porDia).map(([dia, ags]) => `
       <div class="dia-titulo">${esc(dataLonga(dia))}${dia === hojeISO() ? ' · hoje' : ''}</div>
@@ -756,12 +759,12 @@ async function telaDisponibilidade() {
     telaDisponibilidade();
     if (!r.conflitos || !r.conflitos.length) return toast('Adicionada.');
     const proprio = alvo === eu.id;
-    modal(`<h2>${proprio ? 'Você já está escalado nesse horário' : 'A pessoa já está escalada nesse horário'}</h2>
+    modal(`<h2>${proprio ? 'Você já tem gravação nesse horário' : 'A pessoa já está escalada nesse horário'}</h2>
       <p class="muted">${r.conflitos.length > 1 ? 'Estas gravações confirmadas batem' : 'Esta gravação confirmada bate'} com o imprevisto:</p>
       ${r.conflitos.map(c => `<div class="aviso-mudanca"><b>${esc(diaCurto(c.inicio))} · ${hm(c.inicio)}–${hm(c.fim)}</b>
         ${esc(c.sala || '')} · ${esc(c.cliente || '')}</div>`).join('')}
       <p class="small" style="margin-top:14px">${proprio
-        ? 'O admin já foi avisado e vai decidir a troca. Até ele trocar, você continua escalado — se puder, fale com ele também.'
+        ? 'O admin já foi avisado e vai decidir a troca. Até ele trocar, a gravação continua com você — se puder, fale com ele também.'
         : 'Ela continua escalada até você trocar o operador na Agenda.'}</p>
       <div class="row" style="margin-top:16px"><span class="grow"></span><button class="btn" data-ok>Entendi</button></div>`,
       (m, fechar) => { m.querySelector('[data-ok]').onclick = fechar; });

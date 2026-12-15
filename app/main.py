@@ -466,7 +466,7 @@ async def marcar_ciente(dados: Ciente, u: Usuario = Depends(usuario_atual)):
         ats = s.scalars(select(Atribuicao).where(Atribuicao.agendamento_id == dados.agendamento_id,
                                                  Atribuicao.operador_id == u.id)).all()
         if not ats:
-            raise HTTPException(404, "Você não está escalado nessa gravação.")
+            raise HTTPException(404, "Essa gravação não está na sua agenda.")
         for at in ats:  # todos os turnos da pessoa nessa gravação
             at.ciente_em, at.visto = agora(), foto_reserva(at.agendamento)
     return {"ok": True}
