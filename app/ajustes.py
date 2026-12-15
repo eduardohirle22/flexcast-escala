@@ -104,6 +104,8 @@ def gwapi_configurado() -> bool:
 
 def fonte_configurada() -> bool:
     """A fonte escolhida em CONEXA_FONTE tem o que precisa para ler as reservas."""
+    if CONEXA_FONTE == "nenhuma":
+        return False
     return gwapi_configurado() if CONEXA_FONTE == "gwapi" else bool(CONEXA_BASE_URL and CONEXA_TOKEN)
 
 

@@ -31,19 +31,22 @@ Backup: incluir `escala` no `pg_dump` diário.
 ## 3. Login e fonte do Conexa
 
 - **Login local (em uso, ADR-007):** `AUTH_MODO=local`. Preencher `ADMIN_LOGIN` e `ADMIN_SENHA` no `.env` para criar o
-  primeiro admin na primeira subida; ele entra, troca a senha em "Minha senha" e cadastra a equipe em Equipe. Depois,
+  primeiro admin na primeira subida; ele entra, troca a senha no "Meu perfil" (tocando no nome, no topo) e cadastra a equipe em Equipe. Depois,
   apagar `ADMIN_SENHA` do `.env`.
 - Keycloak (opcional, `AUTH_MODO=keycloak`): ver [keycloak.md](keycloak.md).
 - **Conexa direto (em uso agora, ADR-006):** no Conexa, Configurações → Integrações → API → gerar token; colocar em
   `CONEXA_TOKEN` com `CONEXA_FONTE=api` e `CONEXA_BASE_URL` no `.env`. Quem gera o token é o administrador do Conexa.
-- gwapi (padrão da casa, para depois): enviar [solicitacao-gwapi.md](solicitacao-gwapi.md); receber slug/versão/maxRows e a chave HMAC por canal seguro.
+- gwapi (padrão da casa, recomendado): enviar [solicitacao-gwapi.md](solicitacao-gwapi.md); receber slug/versão/maxRows e a chave HMAC por canal seguro.
+- **Ainda sem liberação:** `CONEXA_FONTE=nenhuma`. O app sobe sem ler o Conexa (o `deploy.sh` só avisa) e dá para validar
+  banco, rede, login e equipe. Com `gwapi`/`api` e variável faltando, o app e o `deploy.sh` param de propósito.
 
 ## 4. Código no servidor (appstack)
 
 ```bash
-# chave do servidor como Deploy Key read-only no projeto do GitLab (Settings > Repository > Deploy Keys)
+# deploy key read-only do servidor no GitHub (passo a passo em pedido-alexandre.md, item 3);
+# quando o código for para o GitLab: git@gitlab.broffices.com.br:broffices1/flexcast-escala.git
 sudo mkdir -p /opt/apps && cd /opt/apps
-git clone git@gitlab.broffices.com.br:broffices1/flexcast-escala.git
+git clone git@github-flexcast-escala:eduardohirle22/flexcast-escala.git
 cd flexcast-escala
 cp .env.example .env.hml && nano .env.hml      # preencher; segredos hex
 timedatectl                                    # NTP precisa estar sincronizado (HMAC do gwapi)
@@ -61,7 +64,7 @@ Se der 502 depois de `--force-recreate` no Ubuntu 26.04: `sudo systemctl restart
 4. Configurações → fonte do Conexa configurada e última leitura sem erro.
 5. Configurações → **Divisão automática**: "ligada · já entra confirmada" e uma "Última divisão" recente
    (roda a cada leitura do Conexa, `sync_intervalo_min`, padrão 10 min). Um operador cadastrado com
-   disponibilidade deve ver as gravações dos próximos dias em "Minha escala" sem ninguém confirmar.
+   disponibilidade deve ver as gravações dos próximos dias em "Minha agenda" sem ninguém confirmar.
 6. Sair → volta para a tela de login.
 
 ## 6. Produção

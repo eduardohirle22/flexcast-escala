@@ -72,8 +72,9 @@ CONEXA_BASE_URL = os.environ.get("CONEXA_BASE_URL", "").rstrip("/")  # https://S
 CONEXA_TOKEN = os.environ.get("CONEXA_TOKEN", "")
 # De onde vêm as reservas: "gwapi" (padrão da casa) ou "api" (token direto no Conexa).
 CONEXA_FONTE = os.environ.get("CONEXA_FONTE", "gwapi" if GWAPI_SECRET_HEX else ("api" if CONEXA_TOKEN else "gwapi")).lower()
-if CONEXA_FONTE not in ("gwapi", "api"):
-    raise SystemExit(f"CONEXA_FONTE inválido: {CONEXA_FONTE!r} (use gwapi ou api)")
+# nenhuma = sobe sem ler o Conexa (escolha explícita, para validar o servidor antes de a leitura ser liberada)
+if CONEXA_FONTE not in ("gwapi", "api", "nenhuma"):
+    raise SystemExit(f"CONEXA_FONTE inválido: {CONEXA_FONTE!r} (use gwapi, api ou nenhuma)")
 
 TZ = ZoneInfo(os.environ.get("TZ_ESTUDIO", "America/Sao_Paulo"))
 SYNC_DESLIGADO = os.environ.get("SYNC_DESLIGADO", "0") == "1"
@@ -84,8 +85,8 @@ if MODO_DISTRIBUICAO not in ("sugestao", "automatico"):
     raise SystemExit(f"MODO_DISTRIBUICAO inválido: {MODO_DISTRIBUICAO!r} (use automatico ou sugestao)")
 
 if AMBIENTE != "DEV":
-    _fonte = (("GWAPI_BASE_URL", "GWAPI_CLIENT", "GWAPI_SECRET_HEX") if CONEXA_FONTE == "gwapi"
-              else ("CONEXA_BASE_URL", "CONEXA_TOKEN"))
+    _fonte = {"gwapi": ("GWAPI_BASE_URL", "GWAPI_CLIENT", "GWAPI_SECRET_HEX"),
+              "api": ("CONEXA_BASE_URL", "CONEXA_TOKEN"), "nenhuma": ()}[CONEXA_FONTE]
     _login = ("OIDC_ISSUER", "OIDC_CLIENT_SECRET") if AUTH_MODO == "keycloak" else ()
     _faltando = [n for n in ("DATABASE_URL", "APP_URL", *_login, *_fonte)
                  if not os.environ.get(n)]

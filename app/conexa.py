@@ -124,6 +124,9 @@ async def _nomes_clientes(gw, ids: set[int]) -> dict[int, str]:
 
 async def sincronizar(transport: httpx.AsyncBaseTransport | None = None) -> dict:
     """Lê as reservas de hoje até hoje + N dias (gwapi ou API direta) e atualiza o banco. Devolve um resumo."""
+    if CONEXA_FONTE == "nenhuma":
+        return {"ok": False, "erro": "Leitura do Conexa desligada neste servidor (CONEXA_FONTE=nenhuma). "
+                                     "Quando a chave do gwapi ou o token sair, troque no .env e faça novo deploy."}
     if estado["rodando"]:
         return {"ok": False, "erro": "Sincronização já em andamento."}
     estado["rodando"] = True

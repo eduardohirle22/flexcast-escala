@@ -1146,8 +1146,9 @@ async function telaConfig() {
     <div class="layout">
     <div>
     <div class="card">
-      <h2>Conexa ${fonte.tipo === 'api' ? '(API direta)' : '(pelo gwapi)'}</h2>
-      ${fonte.configurado ? '' : `<div class="note err">A leitura do Conexa não está configurada neste servidor (${fonte.tipo === 'api'
+      <h2>Conexa ${fonte.tipo === 'api' ? '(API direta)' : fonte.tipo === 'nenhuma' ? '(desligado)' : '(pelo gwapi)'}</h2>
+      ${fonte.tipo === 'nenhuma' ? '<div class="note">A leitura do Conexa está desligada neste servidor (CONEXA_FONTE=nenhuma). A agenda mostra só as gravações cadastradas à mão até a liberação do gwapi ou do token.</div>' : ''}
+      ${fonte.configurado || fonte.tipo === 'nenhuma' ? '' : `<div class="note err">A leitura do Conexa não está configurada neste servidor (${fonte.tipo === 'api'
         ? 'CONEXA_BASE_URL e CONEXA_TOKEN' : 'GWAPI_BASE_URL, GWAPI_CLIENT e GWAPI_SECRET_HEX'} no .env). Sem ela, só as gravações cadastradas à mão aparecem.</div>`}
       <table>
         ${fonte.tipo === 'api' ? `

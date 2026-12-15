@@ -27,7 +27,10 @@ BRANCH=$(git rev-parse --abbrev-ref HEAD); SHA=$(git rev-parse HEAD)
 faltando=()
 # fonte das reservas: api (token direto no Conexa) ou gwapi (padrão da casa)
 FONTE=$(grep -E '^CONEXA_FONTE=' "$ENV_FILE" | cut -d= -f2 | cut -d' ' -f1 || true)
+# (nenhuma = sobe sem ler o Conexa, para validar o servidor antes de a leitura ser liberada)
 if [[ "${FONTE:-gwapi}" == "api" ]]; then FONTE_VARS="CONEXA_BASE_URL CONEXA_TOKEN"; HEX_VARS="SECRET_KEY"
+elif [[ "${FONTE:-gwapi}" == "nenhuma" ]]; then FONTE_VARS=""; HEX_VARS="SECRET_KEY"
+  echo "AVISO: CONEXA_FONTE=nenhuma — o app sobe sem ler o Conexa (agenda só com gravações cadastradas à mão)." >&2
 else FONTE_VARS="GWAPI_BASE_URL GWAPI_CLIENT GWAPI_SECRET_HEX"; HEX_VARS="SECRET_KEY GWAPI_SECRET_HEX"; fi
 # login: local (login e senha por pessoa — padrão) ou keycloak (BR Conecta)
 MODO=$(grep -E '^AUTH_MODO=' "$ENV_FILE" | cut -d= -f2 | cut -d' ' -f1 || true)

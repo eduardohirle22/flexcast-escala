@@ -28,7 +28,7 @@ Agenda dos estúdios (puxada do Conexa) e escala dos operadores — passo 8 do M
    e confirma. Modo "automático" confirma direto, sem passar pelo admin — é o padrão no servidor da
    BR.Offices (`MODO_DISTRIBUICAO=automatico`): a cada leitura do Conexa o servidor divide os próximos dias
    sozinho, com fila de prioridade, teto de horas no dia e equilíbrio na semana.
-5. **Operador** vê "Minha escala" e toca em "Estou ciente". O admin vê quem já viu e pode mandar
+5. **Operador** vê "Minha agenda" e toca em "Estou ciente". O admin vê quem já viu e pode mandar
    lembrete pelo WhatsApp (link pronto com a mensagem).
 
 Gravações fora do Conexa (eventos do prédio, demandas internas, externas) são lançadas à mão na Agenda.
@@ -39,12 +39,14 @@ Gravações fora do Conexa (eventos do prédio, demandas internas, externas) sã
   [docs/solicitacao-gwapi.md](docs/solicitacao-gwapi.md). Enquanto o grant não sai, o app lê **direto da API v2 do
   Conexa** com token (`CONEXA_FONTE=api`, `app/conexa_api.py`) — desvio registrado no ADR-006.
 - **Login e senha por pessoa** (`AUTH_MODO=local`, ADR-007): o admin cadastra operadores e admins em Equipe,
-  define a senha inicial e pode redefinir; cada um troca a própria em "Minha senha". Senhas só em hash PBKDF2.
+  define a senha inicial e pode redefinir; cada um troca a própria no "Meu perfil" (tocando no nome, no topo). Senhas só em hash PBKDF2.
   Alternativa pronta: Keycloak/BR Conecta (`AUTH_MODO=keycloak`, [docs/keycloak.md](docs/keycloak.md)).
 - **Hospedagem no appstack** (Docker, Caddy próprio, HAProxy com TLS, banco próprio no PG18 central), só VPN/LAN.
   Passo a passo em [docs/implantacao.md](docs/implantacao.md).
-- **Código no GitLab** `gitlab.broffices.com.br/broffices1/flexcast-escala`.
-- Segredos só em variáveis de ambiente, sempre hex; em HML/PROD o app aborta se faltar algum.
+- **Código** no GitHub `eduardohirle22/flexcast-escala` por enquanto (o servidor clona com deploy key só de leitura);
+  vai para o GitLab `broffices1/flexcast-escala` quando o acesso SSH for resolvido.
+- Segredos só em variáveis de ambiente, sempre hex; em HML/PROD o app aborta se faltar algum
+  (a leitura do Conexa pode ficar desligada de propósito com `CONEXA_FONTE=nenhuma` até a liberação).
 - Decisões em [HISTORY.md](HISTORY.md); pendências em [DECISOES_PENDENTES.md](DECISOES_PENDENTES.md).
 
 ## Rodar no computador (desenvolvimento, sem VPN)
