@@ -459,14 +459,15 @@ async def escala_equipe(inicio: str | None = None, dias: int = 7, pessoa: int | 
                     sem_ciente.append({**item, "operador": at.operador.nome, "operador_id": at.operador_id,
                                        "atribuicao_id": at.id, "prazo": item["ciente_prazo"]})
                 # precisa trocar: imprevisto lançado depois, ou a reserva mudou e a pessoa não pode mais
+                # (quem já está em "Sem ciente no prazo" não repete aqui)
                 if (pessoa is None or pessoa == at.operador_id) and at.estado == "confirmada" \
-                        and not ag.cancelado and agora_ < t.fim:
+                        and not ag.cancelado and agora_ < t.fim and not item["ciente_atrasado"]:
                     motivo = item["imprevisto"]
                     if not motivo:
-                        dia_t = t.inicio.date()
-                        if dia_t not in sits:
-                            sits[dia_t] = escala.montar_situacao(s, dia_t)
-                        motivo = escala.motivo_invalida(at, sits[dia_t])
+                        dia_ag = ag.inicio.date()  # turno que passa da meia-noite é do dia em que a gravação começa
+                        if dia_ag not in sits:
+                            sits[dia_ag] = escala.montar_situacao(s, dia_ag, filtro=escala.so_confirmadas)
+                        motivo = escala.motivo_invalida(at, sits[dia_ag])
                     if motivo:
                         trocar.append({**item, "operador": at.operador.nome, "operador_id": at.operador_id,
                                        "atribuicao_id": at.id, "motivo": motivo})
@@ -539,7 +540,8 @@ def _motivo_troca(s, at: Atribuicao, t) -> str:
     imp = escala.imprevisto_da_atribuicao(s, at)
     if imp:
         return imp
-    return escala.motivo_invalida(at, escala.montar_situacao(s, t.inicio.date()))
+    return escala.motivo_invalida(at, escala.montar_situacao(s, at.agendamento.inicio.date(),
+                                                              filtro=escala.so_confirmadas))
 
 
 @app.post("/api/atribuicoes/{at_id}/troca")
@@ -563,12 +565,14 @@ async def trocar_operador(at_id: int, dados: Troca, u: Usuario = Depends(so_chef
         if outra:
             raise HTTPException(409, f"{novo.nome} {outra}: ninguém opera duas salas ao mesmo tempo.")
         antigo = at.operador.nome
+        # o texto do imprevisto é pessoal (pode ser motivo de saúde): no histórico vai só "imprevisto"
+        motivo_hist = "imprevisto" if motivo == escala.imprevisto_da_atribuicao(s, at) else motivo
         escala.sair(s, at, ag, f"{motivo} — o admin passou para outra pessoa")
         ag.atribuicoes.remove(at)
         ag.atribuicoes.append(Atribuicao(operador_id=novo.id, estado="confirmada", origem="manual", turno=turno))
         s.flush()
         s.add(Historico(usuario_id=u.id, texto=f"{u.nome} trocou {antigo} por {novo.nome} em {ag.sala_nome} "
-                                               f"{t.inicio:%d/%m %H:%M} ({motivo})"[:500]))
+                                               f"{t.inicio:%d/%m %H:%M} ({motivo_hist})"[:500]))
         return _agendamento(ag)
 
 

@@ -252,7 +252,8 @@ class Situacao:
         self.gravando.setdefault(op_id, []).append((t.inicio, t.fim, ag.id, ag.sala_nome))
 
 
-def montar_situacao(s, dia: date) -> Situacao:
+def montar_situacao(s, dia: date, filtro=None) -> Situacao:
+    """filtro(at) -> bool: quais escalações ocupam a agenda nesta fotografia (padrão: todas)."""
     ops = s.scalars(select(Usuario).where(Usuario.ativo.is_(True), Usuario.opera.is_(True))
                     .order_by(Usuario.nome)).all()
     sit = Situacao(dia, timedelta(minutes=ajustes.ler_int("folga_antes_min")),
@@ -263,7 +264,7 @@ def montar_situacao(s, dia: date) -> Situacao:
     for ag in agendamentos_do_periodo(s, ini_dia, ini_dia + timedelta(days=1)):
         for at in ag.atribuicoes:
             t = turno_de(ag, at.turno or 1)
-            if t:
+            if t and (filtro is None or filtro(at)):
                 sit.ocupar(at.operador_id, ag, t)
     seg = ini_dia - timedelta(days=dia.weekday())
     for ag in agendamentos_do_periodo(s, seg, seg + timedelta(days=7)):
@@ -345,7 +346,8 @@ def distribuir_dia(dia: date, usuario_id: int | None = None, refazer_sugestoes=F
         ags = agendamentos_do_periodo(s, ini_dia, ini_dia + timedelta(days=1))
         for ag in ags:
             podar_turnos(s, ag, usuario_id)
-        refazer_sugestoes_invalidas(s, ags, dia, usuario_id)
+        if not refazer_sugestoes:  # refazer tira todas as sugestões logo abaixo
+            refazer_sugestoes_invalidas(s, ags, dia, usuario_id)
         if refazer_sugestoes:
             for ag in ags:
                 for at in list(ag.atribuicoes):
@@ -384,33 +386,63 @@ def distribuir_dia(dia: date, usuario_id: int | None = None, refazer_sugestoes=F
     return {"atribuidos": atribuidos, "sem_operador": sem_operador, "estado": estado}
 
 
+def _sugestao_automatica(at: Atribuicao) -> bool:
+    return at.estado == "sugerida" and at.origem == "automatica"
+
+
+def so_confirmadas(at: Atribuicao) -> bool:
+    return at.estado == "confirmada"
+
+
 def motivo_invalida(at: Atribuicao, sit: Situacao) -> str:
-    """Por que essa escalação não vale mais (reserva mudou no Conexa, pessoa desativada, folga…); "" se vale."""
-    ag = at.agendamento
-    op = next((o for o in sit.operadores if o.id == at.operador_id), None)
-    if op is None:
-        return "não está ativa na escala"
+    """Por que uma escalação CONFIRMADA não vale mais ("" se vale). Só o que não é escolha do admin:
+    duas salas ao mesmo tempo, pessoa desativada, turno que sumiu; nível e disponibilidade só para o que a
+    divisão automática pôs (quando ela pôs, estava certo: se agora não está, algo mudou, ex. no Conexa).
+    Não usa as folgas de preparação entre gravações: o admin pode emendar de propósito.
+    `sit` deve ser montada só com confirmadas (montar_situacao(..., filtro=so_confirmadas))."""
+    ag, op = at.agendamento, at.operador
+    if not op.ativo:
+        return "foi desativada na equipe"
     t = turno_de(ag, at.turno or 1)
     if not t:
         return "o turno não existe mais"
-    return sit.motivo_inapto(op, ag, t) or ""
+    outra = sit.outra_sala(op.id, ag, t)
+    if outra:
+        return outra
+    if at.origem == "automatica":
+        if op.nivel < ag.nivel_exigido:
+            return f"nível {op.nivel} < {ag.nivel_exigido}"
+        if op.id in sit.janelas:
+            ini, fim = sit.janela_trabalho(ag, t)
+            if not any(a <= ini and fim <= b for a, b in sit.janelas[op.id]):
+                return "fora da disponibilidade"
+    return ""
 
 
 def refazer_sugestoes_invalidas(s, ags, dia: date, usuario_id: int | None = None) -> int:
     """Sugestões automáticas que deixaram de valer (ex.: o Conexa mudou o horário e a pessoa ficaria em duas
-    salas) saem; a divisão logo em seguida põe o próximo da fila. Confirmadas não saem: vão para o painel."""
-    sit = montar_situacao(s, dia)
-    saiu = 0
+    salas) saem; a divisão logo em seguida põe o próximo da fila. Confirmadas não saem: vão para o painel.
+    Confere em ordem de horário contra o que já está firme, então num conflito entre duas sugestões só a de
+    depois sai."""
+    sit = montar_situacao(s, dia, filtro=lambda at: not _sugestao_automatica(at))
+    ids = {o.id for o in sit.operadores}
+    sugestoes = []
     for ag in ags:
-        for at in list(ag.atribuicoes):
-            if at.estado != "sugerida" or at.origem != "automatica":
-                continue
-            m = motivo_invalida(at, sit)
-            if m:
-                ag.atribuicoes.remove(at)
-                saiu += 1
-                s.add(Historico(usuario_id=usuario_id, texto=(
-                    f"Sugestão de {at.operador.nome} em {ag.sala_nome} {ag.inicio:%d/%m %H:%M} saiu: {m}")[:500]))
+        for at in ag.atribuicoes:
+            t = turno_de(ag, at.turno or 1)
+            if _sugestao_automatica(at):
+                sugestoes.append((t.inicio if t else ag.inicio, ag, at, t))
+    saiu = 0
+    for _, ag, at, t in sorted(sugestoes, key=lambda x: (x[0], x[1].id)):
+        m = ("não está ativa na escala" if at.operador_id not in ids else
+             "o turno não existe mais" if not t else sit.motivo_inapto(at.operador, ag, t))
+        if m:
+            ag.atribuicoes.remove(at)
+            saiu += 1
+            s.add(Historico(usuario_id=usuario_id, texto=(
+                f"Sugestão de {at.operador.nome} em {ag.sala_nome} {ag.inicio:%d/%m %H:%M} saiu: {m}")[:500]))
+        else:
+            sit.ocupar(at.operador_id, ag, t)
     if saiu:
         s.flush()
     return saiu

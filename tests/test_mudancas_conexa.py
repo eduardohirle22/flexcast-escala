@@ -137,3 +137,71 @@ def test_painel_mostra_o_motivo_e_troca_direto():
     assert "esc(x.motivo)" in painel and 'data-troca="${x.atribuicao_id}"' in painel
     assert "mudou no Conexa" in painel
     assert "(sem ciente no prazo) e passar" not in js and "esc(t.motivo)" in js
+
+
+# ------------------------------------------------------------------ revisão: sem falso alarme
+DIA2 = date(2027, 10, 5)
+D2 = DIA2.isoformat()
+
+
+def _r2(bid, sala, ini, fim, notes="TIPO: Gravação"):
+    r = _r(bid, sala, ini, fim, notes)
+    r["startTime"], r["finalTime"] = f"{D2}T{ini}:00-03:00", f"{D2}T{fim}:00-03:00"
+    return r
+
+
+def _painel2(cli):
+    d = cli.get(f"/api/escala-equipe?inicio={D2}&dias=1").json()
+    return [x for x in d["trocar"] if x["inicio"].startswith(D2)]
+
+
+def test_admin_escalou_de_proposito_nao_vira_alarme(chefe):
+    """Seguidas na mesma sala (folgas se cruzam) e nível abaixo escolhido pelo admin: não são erro."""
+    _conexa(_r2(99411, 2150, "10:00", "11:00"), _r2(99412, 2150, "11:00", "12:00"),
+            _r2(99413, 2151, "15:00", "16:00", notes="TIPO: Gravação externa"))
+    with sessao() as s:
+        s.get(Agendamento, _ag(99413)).nivel_exigido = 3
+    _por(99411, "Ana", "confirmada")
+    _por(99412, "Ana", "confirmada")
+    _por(99413, "Ana", "confirmada")  # Ana é nível 1: o admin escolheu mesmo assim (⚠)
+    assert [x for x in _painel2(chefe) if x["operador"] == "Ana"] == []
+
+
+def test_nivel_que_subiu_depois_da_divisao_automatica_vira_alarme(chefe):
+    _conexa(_r2(99414, 2152, "18:00", "19:00"))
+    with sessao() as s:
+        s.get(Agendamento, _ag(99414)).nivel_exigido = 1
+    _por(99414, "Ana", "confirmada", origem="automatica")
+    assert not [x for x in _painel2(chefe) if x["sala"] == "Sala 2152"]
+    with sessao() as s:
+        s.get(Agendamento, _ag(99414)).nivel_exigido = 3
+    item = next(x for x in _painel2(chefe) if x["sala"] == "Sala 2152")
+    assert item["operador"] == "Ana" and "nível" in item["motivo"]
+
+
+def test_duas_sugestoes_em_conflito_sai_so_a_de_depois():
+    _conexa(_r2(99415, 2153, "20:00", "21:00"), _r2(99416, 2154, "20:30", "21:30"))
+    _por(99415, "Bruno", "sugerida", origem="automatica")
+    _por(99416, "Bruno", "sugerida", origem="automatica")
+    with sessao() as s:
+        n = escala.refazer_sugestoes_invalidas(
+            s, [s.get(Agendamento, _ag(99415)), s.get(Agendamento, _ag(99416))], DIA2)
+    assert n == 1
+    assert ("Bruno", "sugerida") in _no(99415) and ("Bruno", "sugerida") not in _no(99416)
+
+
+def test_sugestao_pendente_nao_acusa_o_confirmado(chefe):
+    _conexa(_r2(99417, 2155, "06:30", "07:30"), _r2(99418, 2156, "06:45", "07:45"))
+    _por(99417, "Caio", "confirmada")
+    _por(99418, "Caio", "sugerida", origem="automatica")
+    assert not [x for x in _painel2(chefe) if x["operador"] == "Caio"]
+
+
+def test_renomear_sala_no_conexa_nao_vira_mudanca_de_estudio():
+    _conexa(_r2(99419, 2157, "22:00", "23:00"))
+    r = _r2(99419, 2157, "22:00", "23:00")
+    r["roomName"] = "Sala 2157 (nova placa)"
+    _conexa(r)
+    with sessao() as s:
+        assert not s.query(Historico).filter(Historico.texto.contains("Cliente 99419"),
+                                             Historico.texto.contains("estúdio")).count()
