@@ -670,13 +670,71 @@ async def marcar_ciente(dados: Ciente, u: Usuario = Depends(usuario_atual)):
 
 
 class NovoAgendamento(BaseModel):
-    sala: str
-    cliente: str = ""
+    sala: str = Field("", max_length=120)
+    sala_id: int | None = None  # estúdio do Conexa (o nome oficial vem de lá); None = outro local
+    cliente: str = Field("", max_length=200)
     inicio: datetime
     fim: datetime
-    tipo: str = ""
-    pessoas: str = ""
-    observacoes: str = ""
+    tipo: str = Field("", max_length=80)
+    pessoas: str = Field("", max_length=120)
+    observacoes: str = Field("", max_length=20000)
+    nivel_exigido: int | None = Field(None, ge=1, le=3)
+    operadores_necessarios: int | None = Field(None, ge=1, le=4)
+
+
+def _estudios(s) -> dict[int, str]:
+    """Estúdios conhecidos do Conexa: id → nome mais recente visto numa reserva."""
+    out: dict[int, str] = {}
+    for sid, nome in (s.query(Agendamento.sala_id, Agendamento.sala_nome)
+                      .filter(Agendamento.origem == "conexa", Agendamento.sala_id.isnot(None))
+                      .order_by(Agendamento.inicio)):  # o nome da reserva mais recente vale
+        out[sid] = nome
+    return out
+
+
+def _validar_horario(inicio: datetime, fim: datetime):
+    if fim <= inicio:
+        raise HTTPException(400, "O fim precisa ser depois do início.")
+    if fim - inicio > timedelta(hours=24):
+        raise HTTPException(400, "Uma gravação manual dura no máximo 24 horas.")
+
+
+def _sala_manual(s, sala: str, sala_id: int | None, atual: Agendamento | None = None) -> tuple[int | None, str]:
+    if sala_id is not None:
+        if atual is not None and sala_id == atual.sala_id:  # mantém o estúdio, mesmo que saiu da lista
+            return sala_id, _estudios(s).get(sala_id, atual.sala_nome)
+        estudios = _estudios(s)
+        if sala_id not in estudios:
+            raise HTTPException(400, "Estúdio não encontrado. Escolha da lista ou use \"Outro local\".")
+        return sala_id, estudios[sala_id]
+    sala = (sala or "").strip()
+    if not sala:
+        raise HTTPException(400, "Informe o local da gravação.")
+    return None, sala
+
+
+@app.get("/api/estudios")
+async def estudios(u: Usuario = Depends(so_chefe)):
+    with sessao() as s:
+        return [{"id": i, "nome": n} for i, n in sorted(_estudios(s).items(), key=lambda x: x[1].lower())]
+
+
+@app.get("/api/estudio-ocupado")
+async def estudio_ocupado(inicio: datetime, fim: datetime, sala: str = "", sala_id: int | None = None,
+                          ignorar: int | None = None, u: Usuario = Depends(so_chefe)):
+    """Reservas no mesmo estúdio que se sobrepõem ao horário (aviso antes de salvar uma gravação manual)."""
+    ini, fi = inicio.replace(tzinfo=None), fim.replace(tzinfo=None)
+    with sessao() as s:
+        if sala_id is None and not sala.strip():
+            return []
+        q = s.query(Agendamento).filter(Agendamento.cancelado.is_(False), Agendamento.inicio < fi,
+                                        Agendamento.fim > ini)
+        q = q.filter(Agendamento.sala_id == sala_id) if sala_id is not None else \
+            q.filter(Agendamento.sala_nome == sala.strip())
+        if ignorar:
+            q = q.filter(Agendamento.id != ignorar)
+        return [{"id": a.id, "cliente": a.cliente_nome, "sala": a.sala_nome, "origem": a.origem,
+                 "inicio": a.inicio.isoformat(), "fim": a.fim.isoformat()} for a in q.order_by(Agendamento.inicio)]
 
 
 class EdicaoAgendamento(BaseModel):
@@ -685,8 +743,10 @@ class EdicaoAgendamento(BaseModel):
     nota_chefe: str | None = None
     forcar_operador: bool | None = None  # "precisa de operador" numa reserva só espaço/bloqueio
     # só para os lançados à mão
-    sala: str | None = None
-    cliente: str | None = None
+    sala: str | None = Field(None, max_length=120)
+    sala_id: int | None = None  # enviar null explicitamente = outro local
+    cliente: str | None = Field(None, max_length=200)
+    observacoes: str | None = Field(None, max_length=20000)
     inicio: datetime | None = None
     fim: datetime | None = None
     tipo: str | None = None
@@ -696,13 +756,18 @@ class EdicaoAgendamento(BaseModel):
 @app.post("/api/agendamentos")
 async def criar_agendamento(dados: NovoAgendamento, u: Usuario = Depends(so_chefe)):
     """Gravação fora do Conexa (evento do prédio, demanda interna, gravação externa)."""
-    if dados.fim <= dados.inicio:
-        raise HTTPException(400, "O fim precisa ser depois do início.")
+    inicio, fim = dados.inicio.replace(tzinfo=None), dados.fim.replace(tzinfo=None)
+    _validar_horario(inicio, fim)
     with sessao() as s:
-        ag = Agendamento(origem="manual", sala_nome=dados.sala, cliente_nome=dados.cliente,
-                         inicio=dados.inicio.replace(tzinfo=None), fim=dados.fim.replace(tzinfo=None),
-                         tipo=dados.tipo, pessoas=dados.pessoas, observacoes=dados.observacoes)
+        sala_id, sala = _sala_manual(s, dados.sala, dados.sala_id)
+        ag = Agendamento(origem="manual", sala_id=sala_id, sala_nome=sala, cliente_nome=dados.cliente.strip(),
+                         inicio=inicio, fim=fim, tipo=dados.tipo.strip(), pessoas=dados.pessoas,
+                         observacoes=dados.observacoes)
         ag.nivel_exigido = conexa.nivel_para_tipo(ag.tipo, ag.sala_nome)
+        if dados.nivel_exigido is not None:
+            ag.nivel_exigido, ag.nivel_manual = dados.nivel_exigido, True
+        if dados.operadores_necessarios is not None:
+            ag.operadores_necessarios = dados.operadores_necessarios
         s.add(ag)
         s.flush()
         s.add(Historico(usuario_id=u.id, texto=f"{u.nome} lançou {ag.sala_nome} {ag.inicio:%d/%m %H:%M}"))
@@ -723,15 +788,35 @@ async def editar_agendamento(ag_id: int, dados: EdicaoAgendamento, u: Usuario = 
             ag.nota_chefe = dados.nota_chefe
         if dados.forcar_operador is not None:
             ag.forcar_operador = dados.forcar_operador
-        manuais = {"sala": "sala_nome", "cliente": "cliente_nome", "inicio": "inicio", "fim": "fim",
-                   "tipo": "tipo", "cancelado": "cancelado"}
-        for campo, col in manuais.items():
-            v = getattr(dados, campo)
-            if v is None:
+        manuais = {"sala": ("sala_nome", "estúdio"), "cliente": ("cliente_nome", "cliente"),
+                   "inicio": ("inicio", "horário"), "fim": ("fim", "horário"), "tipo": ("tipo", "tipo"),
+                   "cancelado": ("cancelado", "cancelamento"), "observacoes": ("observacoes", "descrição")}
+        mexeu = [c for c in (*manuais, "sala_id") if c in dados.model_fields_set
+                 and (getattr(dados, c) is not None or c == "sala_id")]
+        if mexeu and ag.origem != "manual":
+            raise HTTPException(400, "Dados de reservas do Conexa são alterados no Conexa.")
+        mudou = []
+        if "sala_id" in mexeu or "sala" in mexeu:
+            sid, nome = _sala_manual(s, dados.sala if dados.sala is not None else ag.sala_nome,
+                                     dados.sala_id if "sala_id" in mexeu else ag.sala_id, ag)
+            if (sid, nome) != (ag.sala_id, ag.sala_nome):
+                ag.sala_id, ag.sala_nome = sid, nome
+                mudou.append("estúdio")
+        for campo in mexeu:
+            if campo in ("sala", "sala_id"):
                 continue
-            if ag.origem != "manual":
-                raise HTTPException(400, "Dados de reservas do Conexa são alterados no Conexa.")
-            setattr(ag, col, v.replace(tzinfo=None) if isinstance(v, datetime) else v)
+            col, rotulo = manuais[campo]
+            v = getattr(dados, campo)
+            v = v.replace(tzinfo=None) if isinstance(v, datetime) else v.strip() if campo in ("cliente", "tipo") else v
+            if getattr(ag, col) != v:
+                setattr(ag, col, v)
+                if rotulo not in mudou:
+                    mudou.append(rotulo)
+        if mexeu:
+            _validar_horario(ag.inicio, ag.fim)
+        if mudou:
+            s.add(Historico(usuario_id=u.id, texto=f"{u.nome} editou a gravação manual {ag.sala_nome} "
+                                                   f"{ag.inicio:%d/%m %H:%M}: {', '.join(mudou)}"))
         escala.podar_turnos(s, ag, u.id)
         return _agendamento(ag)
 

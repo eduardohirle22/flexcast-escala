@@ -485,7 +485,7 @@ async function telaAgenda() {
       <button class="btn ghost" id="hoje">Hoje</button>
       <span class="sp"></span>
       <button class="btn ghost" id="sync">↻ Puxar do Conexa</button>
-      <button class="btn ghost" id="novo">+ Gravação fora do Conexa</button>
+      <button class="btn ghost" id="novo">+ Gravação manual</button>
     </div>
     <h1>${esc(dataLonga(diaAgenda))}</h1>
     <div class="sync ${s.ultimo_erro ? 'err' : ''}">
@@ -709,7 +709,7 @@ function cardAgendamento(a) {
       <p class="small muted" style="margin:6px 0 0">Nível exigido: 1 = qualquer operador · 2 = pleno ou sênior · 3 = só sênior.</p>
       <div class="field" style="margin-top:8px"><label>Nota do admin (o operador vê)</label>
         <textarea data-campo="nota_chefe" rows="2" style="width:100%">${esc(a.nota_chefe)}</textarea></div>
-      ${a.origem === 'manual' ? '<button class="btn danger sm" data-acao="apagar">Apagar gravação</button>' : ''}
+      ${a.origem === 'manual' ? '<div class="row" style="margin-top:8px"><button class="btn sm" data-acao="editar">Editar gravação</button><button class="btn danger sm" data-acao="apagar">Apagar gravação</button></div>' : ''}
     </details>
   </div>`;
 }
@@ -744,6 +744,7 @@ function ligarCards(lista) {
     card.querySelector('[data-forcar]')?.addEventListener('click', async () => {
       if (await tentar(() => api('PATCH', `/api/agendamentos/${a.id}`, { forcar_operador: true }))) telaAgenda();
     });
+    card.querySelector('[data-acao=editar]')?.addEventListener('click', () => formGravacao(a));
     card.querySelector('[data-acao=apagar]')?.addEventListener('click', async () => {
       if (!confirm('Apagar esta gravação lançada à mão?')) return;
       if (await tentar(() => api('DELETE', `/api/agendamentos/${a.id}`))) telaAgenda();
@@ -757,32 +758,80 @@ function ligarCards(lista) {
   });
 }
 
-function formGravacao() {
+// Gravação manual (fora do Conexa): criar (a = null) ou editar uma já lançada.
+async function formGravacao(a = null) {
+  const estudios = await tentar(() => api('GET', '/api/estudios'));
+  if (!estudios) return;
+  const outro = a ? a.sala_id == null : false;
+  const dataIni = a ? a.inicio.slice(0, 10) : diaAgenda;
+  // estúdio da gravação que não aparece mais nas reservas do Conexa: continua como opção (nada troca sozinho)
+  if (a && a.sala_id != null && !estudios.some(e => e.id === a.sala_id)) estudios.push({ id: a.sala_id, nome: a.sala });
+  const opEstudio = estudios.map(e => `<option value="${e.id}" ${a && a.sala_id === e.id ? 'selected' : ''}>${esc(e.nome)}</option>`).join('');
   modal(`
-    <h2>Gravação fora do Conexa</h2>
-    <p class="small muted">Eventos do prédio, demandas internas, gravação externa no cliente…</p>
+    <h2>${a ? 'Editar gravação manual' : 'Nova gravação manual'}</h2>
+    <p class="small muted">Gravações fora do Conexa: eventos do prédio, demandas internas, gravação externa no cliente… Entram na divisão automática como as outras.</p>
     <form id="fg">
-      <div class="field"><label>Local / estúdio</label><input name="sala" required list="salas">
-        <datalist id="salas"><option>Studio MesaCast</option><option>Studio HexaCast</option><option>Studio Flex</option><option>Sala Panorama</option><option>Externa</option></datalist></div>
-      <div class="field"><label>Cliente / evento</label><input name="cliente"></div>
+      <div class="field"><label>Estúdio / local</label>
+        <select name="estudio" required>
+          <option value="" ${a ? '' : 'selected'} disabled>Escolha…</option>
+          ${opEstudio}
+          <option value="outro" ${outro ? 'selected' : ''}>Outro local (externa, auditório…)</option>
+        </select></div>
+      <div class="field" id="f-outro" ${outro ? '' : 'hidden'}><label>Qual local?</label><input name="outro" maxlength="120" value="${outro ? esc(a.sala) : ''}"></div>
+      <div class="field"><label>Cliente / evento</label><input name="cliente" maxlength="200" value="${a ? esc(a.cliente) : ''}"></div>
       <div class="row">
-        <div class="field grow"><label>Data</label><input type="date" name="data" value="${diaAgenda}" required></div>
-        <div class="field"><label>Início</label><input type="time" name="ini" required></div>
-        <div class="field"><label>Fim</label><input type="time" name="fim" required></div>
+        <div class="field grow"><label>Data</label><input type="date" name="data" value="${dataIni}" required></div>
+        <div class="field"><label>Início</label><input type="time" name="ini" value="${a ? hm(a.inicio) : ''}" required></div>
+        <div class="field"><label>Fim</label><input type="time" name="fim" value="${a ? hm(a.fim) : ''}" required></div>
       </div>
-      <div class="field"><label>Tipo (ex.: Gravação, Live, Transmissão)</label><input name="tipo"></div>
-      <div class="field"><label>Observações</label><textarea name="obs" rows="3"></textarea></div>
-      <div class="row"><span class="grow"></span><button type="button" class="btn ghost" id="cancelar">Cancelar</button><button class="btn">Salvar</button></div>
+      <p class="small muted" id="f-virada" hidden>Termina no dia seguinte (passa da meia-noite).</p>
+      <div class="row">
+        <div class="field grow"><label>Tipo (ex.: Gravação, Live, Transmissão)</label><input name="tipo" maxlength="80" value="${a ? esc(a.tipo) : ''}"></div>
+        <div class="field"><label>Nível exigido</label><select name="nivel">
+          ${a ? '' : '<option value="">Automático</option>'}
+          ${[1, 2, 3].map(n => `<option value="${n}" ${a && a.nivel_exigido === n ? 'selected' : ''}>N${n}</option>`).join('')}</select></div>
+        <div class="field"><label>Operadores</label><select name="ops">
+          ${[1, 2, 3, 4].map(n => `<option ${(a ? a.operadores_necessarios : 1) === n ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+      </div>
+      <p class="small muted" style="margin-top:0">Nível: 1 = qualquer operador · 2 = pleno ou sênior · 3 = só sênior. Automático usa a regra do tipo.</p>
+      <div class="field"><label>Descrição / briefing (o operador vê)</label><textarea name="obs" rows="4">${a ? esc(a.observacoes) : ''}</textarea></div>
+      <div class="row"><span class="grow"></span><button type="button" class="btn ghost" id="cancelar">Cancelar</button><button class="btn">${a ? 'Salvar alterações' : 'Lançar gravação'}</button></div>
     </form>`, (m, fechar) => {
+    const form = m.querySelector('#fg');
+    const virada = () => {
+      const ini = form.ini.value, fim = form.fim.value;
+      m.querySelector('#f-virada').hidden = !(ini && fim && fim <= ini);
+    };
+    form.estudio.onchange = () => {
+      const o = form.estudio.value === 'outro';
+      m.querySelector('#f-outro').hidden = !o; form.outro.required = o;
+      if (o) form.outro.focus();
+    };
+    form.outro.required = outro;
+    form.ini.oninput = form.fim.oninput = virada;
+    virada();
     m.querySelector('#cancelar').onclick = fechar;
-    m.querySelector('#fg').onsubmit = async e => {
+    form.onsubmit = async e => {
       e.preventDefault();
-      const f = new FormData(e.target);
-      const r = await tentar(() => api('POST', '/api/agendamentos', {
-        sala: f.get('sala'), cliente: f.get('cliente'), tipo: f.get('tipo'), observacoes: f.get('obs'),
-        inicio: `${f.get('data')}T${f.get('ini')}:00`, fim: `${f.get('data')}T${f.get('fim')}:00`,
-      }));
-      if (r) { fechar(); diaAgenda = f.get('data'); telaAgenda(); }
+      const f = new FormData(form);
+      const o = f.get('estudio') === 'outro';
+      const sala_id = o ? null : +f.get('estudio');
+      const sala = o ? f.get('outro').trim() : form.estudio.selectedOptions[0].textContent;
+      const ini = f.get('ini'), fimH = f.get('fim'), data = f.get('data');
+      const inicio = `${data}T${ini}:00`, fim = `${fimH <= ini ? somaDias(data, 1) : data}T${fimH}:00`;
+      const q = new URLSearchParams({ inicio, fim, sala });
+      if (sala_id != null) q.set('sala_id', sala_id);
+      if (a) q.set('ignorar', a.id);
+      const ocupado = await tentar(() => api('GET', `/api/estudio-ocupado?${q}`));
+      if (!ocupado) return;
+      if (ocupado.length && !confirm(`${sala} já tem neste horário:\n` + ocupado.map(x =>
+        `• ${x.cliente || 'sem cliente'} das ${hm(x.inicio)} às ${hm(x.fim)}${x.origem === 'manual' ? ' (lançada à mão)' : ''}`).join('\n') +
+        '\n\nSalvar mesmo assim?')) return;
+      const corpo = { sala, sala_id, cliente: f.get('cliente'), tipo: f.get('tipo'), observacoes: f.get('obs'),
+        inicio, fim, operadores_necessarios: +f.get('ops') };
+      if (f.get('nivel')) corpo.nivel_exigido = +f.get('nivel');
+      const r = await tentar(() => a ? api('PATCH', `/api/agendamentos/${a.id}`, corpo) : api('POST', '/api/agendamentos', corpo));
+      if (r) { fechar(); toast(a ? 'Gravação atualizada.' : 'Gravação lançada.'); diaAgenda = data; telaAgenda(); }
     };
   });
 }
