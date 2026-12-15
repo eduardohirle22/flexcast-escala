@@ -30,6 +30,7 @@ PADROES: dict[str, str] = {
     "turno_passagem_min": "15",
     # quem já tem essas horas a mais na semana que o colega disponível com menos horas passa a vez (0 desliga)
     "equilibrio_semana_horas": "4",
+    "prazo_ciente_horas": "24",  # prazo para o operador dar "Estou ciente" (0 desliga)
     # checklist do trabalho em cada gravação (copiado para a gravação na primeira marcação)
     "checklist_itens": json.dumps([
         "Confirmar data e horário (via Conexa)",

@@ -117,6 +117,8 @@ class Atribuicao(Base):
     turno: Mapped[int] = mapped_column(Integer, default=1)  # 1..n quando a reserva é dividida em turnos
     origem: Mapped[str] = mapped_column(String(20), default="manual")  # automatica | manual
     ciente_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # quando o ciente foi pedido (ao confirmar): o prazo para "Estou ciente" conta daqui (app/ciente.py)
+    ciente_pedido_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     criado_em: Mapped[datetime] = mapped_column(DateTime, default=agora)
     aviso: Mapped[str] = mapped_column(String(300), default="", server_default="")  # (não usado; versão anterior)
     # como a reserva estava quando a pessoa confirmou/deu ciente (JSON); o aviso é a diferença para agora
@@ -175,6 +177,8 @@ def _registra_visto(sessao_, _ctx, _inst):
     for obj in list(sessao_.new) + list(sessao_.dirty):
         if isinstance(obj, Atribuicao) and obj.estado == "confirmada" and not obj.visto and obj.agendamento:
             obj.visto = foto_reserva(obj.agendamento)
+        if isinstance(obj, Atribuicao) and obj.estado == "confirmada" and obj.ciente_pedido_em is None:
+            obj.ciente_pedido_em = agora()
 
 
 class Checklist(Base):
@@ -225,6 +229,11 @@ def _migrar():
             con.execute(text("ALTER TABLE atribuicoes ADD COLUMN visto TEXT DEFAULT ''"))
         if "aviso" not in col_at:
             con.execute(text("ALTER TABLE atribuicoes ADD COLUMN aviso VARCHAR(300) DEFAULT ''"))
+        if "ciente_pedido_em" not in col_at:
+            # quem já estava confirmado ganha o prazo a partir de agora (ninguém começa atrasado)
+            con.execute(text("ALTER TABLE atribuicoes ADD COLUMN ciente_pedido_em TIMESTAMP"))
+            con.execute(text("UPDATE atribuicoes SET ciente_pedido_em = :agora WHERE estado = 'confirmada'"),
+                        {"agora": agora()})
         if "turno" not in col_at:
             con.execute(text("ALTER TABLE atribuicoes ADD COLUMN turno INTEGER DEFAULT 1"))
         if "sem_operador_motivo" not in col_ag:

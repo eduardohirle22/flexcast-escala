@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import object_session
 
-from . import ajustes, auth, checklist, conexa, escala
+from . import ajustes, auth, checklist, ciente, conexa, escala
 from .auth import COOKIE, COOKIE_OIDC, ErroLogin, so_chefe, usuario_atual
 from .config import AUTH_MODO, COOKIE_SECURE, ROOT, SESSAO_MAX_HORAS, SYNC_DESLIGADO
 from .db import (Agendamento, Atribuicao, DisponibilidadeSemanal, Excecao, Historico, Saida, Usuario, agora,
@@ -137,7 +137,8 @@ def _atribuicao(at: Atribuicao) -> dict:
             "imprevisto": escala.imprevisto_da_atribuicao(object_session(at), at),
             "telefone": at.operador.telefone, "estado": at.estado, "origem": at.origem,
             # ciente só vale para o que a pessoa viu: se a reserva mudou depois, volta a ser pedido
-            "ciente": at.ciente_em.isoformat() if at.ciente_em and not escala.aviso_de(at) else None}
+            "ciente": at.ciente_em.isoformat() if at.ciente_em and not escala.aviso_de(at) else None,
+            **{f"ciente_{k}": v for k, v in ciente.estado(at).items()}}  # ciente_prazo, ciente_atrasado
 
 
 def _meus_turnos(ag: Agendamento, operador_id: int) -> list[dict]:
@@ -299,6 +300,8 @@ async def minha_escala(dias: int = 14, u: Usuario = Depends(usuario_atual)):
             d["meu_aviso"] = " · ".join(dict.fromkeys(a for a in avisos if a))
             d["meus_turnos"] = _meus_turnos(ag, u.id)
             d["meu_turno"] = d["meus_turnos"][0] if d["meus_turnos"] else None
+            prazos = sorted((e for e in (ciente.estado(at) for at in minhas) if e["prazo"]), key=lambda e: e["prazo"])
+            d["meu_ciente"] = prazos[0] if prazos else {"prazo": None, "atrasado": False}
             itens.append(d)
         agora_ck = checklist.agora()
         qp = (select(Agendamento).join(Atribuicao)
@@ -334,7 +337,7 @@ async def escala_equipe(inicio: str | None = None, dias: int = 7, pessoa: int | 
         ags = escala.agendamentos_do_periodo(s, ini, ini + timedelta(days=dias), incluir_cancelados=True)
         por_pessoa: dict[int, list[dict]] = {}
         minutos: dict[int, int] = {}
-        sem_operador, trocar, pendentes = [], [], []
+        sem_operador, trocar, pendentes, sem_ciente = [], [], [], []
         for ag in ags:
             ts = {t.indice: t for t in escala.turnos(ag)}
             st = checklist.status(ag, ag.checklist)
@@ -347,8 +350,12 @@ async def escala_equipe(inicio: str | None = None, dias: int = 7, pessoa: int | 
                 at_d = _atribuicao(at)
                 item = {**base, "inicio": t.inicio.isoformat(), "fim": t.fim.isoformat(), "turno": t.indice,
                         "total_turnos": t.total, "estado": at.estado, "ciente": at_d["ciente"],
-                        "aviso": at_d["aviso"], "imprevisto": at_d["imprevisto"], "checklist": st}
+                        "aviso": at_d["aviso"], "imprevisto": at_d["imprevisto"], "checklist": st,
+                        "ciente_prazo": at_d["ciente_prazo"], "ciente_atrasado": at_d["ciente_atrasado"]}
                 por_pessoa.setdefault(at.operador_id, []).append(item)
+                if item["ciente_atrasado"] and (pessoa is None or pessoa == at.operador_id):
+                    sem_ciente.append({**item, "operador": at.operador.nome, "operador_id": at.operador_id,
+                                       "atribuicao_id": at.id, "prazo": item["ciente_prazo"]})
                 if item["imprevisto"] and (pessoa is None or pessoa == at.operador_id):
                     trocar.append({**item, "operador": at.operador.nome, "operador_id": at.operador_id})
                 if at.estado == "confirmada" and not ag.cancelado:
@@ -376,7 +383,63 @@ async def escala_equipe(inicio: str | None = None, dias: int = 7, pessoa: int | 
                 "pessoas": [{"id": p.id, "nome": p.nome, "papel": p.papel, "nivel": p.nivel,
                              "minutos": minutos.get(p.id, 0), "itens": por_pessoa.get(p.id, [])} for p in pessoas],
                 "sem_operador": sem_operador if pessoa is None else [], "trocar": trocar,
-                "checklist_pendente": pendentes}
+                "checklist_pendente": pendentes, "sem_ciente": sem_ciente}
+
+
+# ------------------------------------------------------------------ troca de quem não deu ciente
+class Troca(BaseModel):
+    operador_id: int
+
+
+def _atribuicao_ou_404(s, at_id: int) -> Atribuicao:
+    at = s.get(Atribuicao, at_id)
+    if not at:
+        raise HTTPException(404, "Essa escalação não existe mais (talvez já tenha sido trocada).")
+    return at
+
+
+@app.get("/api/atribuicoes/{at_id}/troca")
+async def sugerir_troca(at_id: int, u: Usuario = Depends(so_chefe)):
+    """Quem pode assumir no lugar: o próximo da fila que está apto (mesmas regras da divisão)."""
+    with sessao() as s:
+        at = _atribuicao_ou_404(s, at_id)
+        ag, t = at.agendamento, escala.turno_de(at.agendamento, at.turno or 1)
+        if not t:
+            raise HTTPException(400, "Esse turno não existe mais nesta gravação.")
+        no_turno = {a.operador_id for a in ag.atribuicoes if (a.turno or 1) == (at.turno or 1)}
+        sit = escala.montar_situacao(s, t.inicio.date())
+        cands = [{"id": c["op"].id, "nome": c["op"].nome, "nivel": c["op"].nivel, "apto": c["apto"],
+                  "motivo": c["motivo"], "bloqueado": bool(c["outra_sala"]), "outra_sala": c["outra_sala"]}
+                 for c in escala.candidatos(sit, ag, t) if c["op"].id not in no_turno]
+        sug = next((c for c in cands if c["apto"] and not c["bloqueado"]), None)
+        return {"atual": at.operador.nome, "atribuicao_id": at.id, "sala": ag.sala_nome, "cliente": ag.cliente_nome,
+                "inicio": t.inicio.isoformat(), "fim": t.fim.isoformat(), "sugestao": sug, "candidatos": cands}
+
+
+@app.post("/api/atribuicoes/{at_id}/troca")
+async def trocar_operador(at_id: int, dados: Troca, u: Usuario = Depends(so_chefe)):
+    with sessao() as s:
+        at = _atribuicao_ou_404(s, at_id)
+        ag, turno = at.agendamento, at.turno or 1
+        t = escala.turno_de(ag, turno)
+        if not t:
+            raise HTTPException(400, "Esse turno não existe mais nesta gravação.")
+        novo = s.get(Usuario, dados.operador_id)
+        if not novo or not novo.ativo:
+            raise HTTPException(400, "Essa pessoa não existe ou está desativada.")
+        if any(a.operador_id == novo.id and (a.turno or 1) == turno for a in ag.atribuicoes):
+            raise HTTPException(400, f"{novo.nome} já está nesta gravação.")
+        outra = escala.montar_situacao(s, t.inicio.date()).outra_sala(novo.id, ag, t)
+        if outra:
+            raise HTTPException(409, f"{novo.nome} {outra}: ninguém opera duas salas ao mesmo tempo.")
+        antigo = at.operador.nome
+        escala.sair(s, at, ag, "sem ciente no prazo — o admin passou para outra pessoa")
+        ag.atribuicoes.remove(at)
+        ag.atribuicoes.append(Atribuicao(operador_id=novo.id, estado="confirmada", origem="manual", turno=turno))
+        s.flush()
+        s.add(Historico(usuario_id=u.id, texto=f"{u.nome} trocou {antigo} por {novo.nome} em {ag.sala_nome} "
+                                               f"{t.inicio:%d/%m %H:%M} (sem ciente no prazo)"))
+        return _agendamento(ag)
 
 
 # ------------------------------------------------------------------ gravação (tela completa + checklist)
@@ -886,6 +949,14 @@ async def gravar_config(dados: dict, u: Usuario = Depends(so_chefe)):
         except ValueError:
             raise HTTPException(400, "Equilíbrio na semana: 0 (desliga) ou entre 1 e 60 horas.")
         dados["equilibrio_semana_horas"] = f"{eq:g}"
+    if "prazo_ciente_horas" in dados:
+        try:
+            ph = int(str(dados["prazo_ciente_horas"]).strip())
+            if not 0 <= ph <= 168:
+                raise ValueError
+        except ValueError:
+            raise HTTPException(400, "Prazo do ciente: de 0 (desliga) a 168 horas.")
+        dados["prazo_ciente_horas"] = str(ph)
     if "checklist_itens" in dados:
         v = dados["checklist_itens"]
         linhas = v if isinstance(v, list) else str(v).splitlines()

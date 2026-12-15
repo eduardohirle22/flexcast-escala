@@ -298,6 +298,44 @@ function desenharGravacao(g) {
   $app.querySelectorAll('[data-copiar]').forEach(b => b.onclick = () => copiar(b.dataset.copiar === 'envio' ? g.email_envio : g.email_lembrete));
 }
 
+// ------------------------------------------------------------ prazo do ciente e troca de operador
+const quandoCurto = iso => `${diaCurto(iso)} às ${hm(iso)}`;
+
+function chipCiente(at) {
+  if (!at || at.estado !== 'confirmada') return '';
+  if (at.ciente) return '<span class="chip g">operador ciente</span>';
+  if (at.ciente_atrasado) return `<span class="chip r" title="Prazo era ${esc(quandoCurto(at.ciente_prazo))}">sem ciente no prazo</span>`;
+  return `<span class="chip">aguardando ciente${at.ciente_prazo ? ' · até ' + esc(quandoCurto(at.ciente_prazo)) : ''}</span>`;
+}
+
+// tira quem não deu ciente e passa para outra pessoa (o próximo da fila vem sugerido)
+async function trocarOperador(atId, depois) {
+  const t = await tentar(() => api('GET', `/api/atribuicoes/${atId}/troca`));
+  if (!t) return;
+  const opcao = c => `<option value="${c.id}" ${c.bloqueado ? 'disabled' : ''} ${t.sugestao && c.id === t.sugestao.id ? 'selected' : ''}>
+    ${c.bloqueado ? '⛔ ' : c.apto ? '' : '⚠ '}${esc(c.nome)} (N${c.nivel})${c.bloqueado ? ' — ' + esc(c.outra_sala) : c.apto ? '' : ' — ' + esc(c.motivo)}</option>`;
+  modal(`<h2>Trocar operador</h2>
+    <p class="muted">${esc(diaCurto(t.inicio))} · ${hm(t.inicio)}–${hm(t.fim)} · ${esc(t.sala || '')}${t.cliente ? ' · ' + esc(t.cliente) : ''}</p>
+    <p>Tirar <b>${esc(t.atual)}</b> (sem ciente no prazo) e passar para:</p>
+    ${t.candidatos.length ? `<select id="troca-novo" style="width:100%">${t.sugestao ? '' : '<option value="">— escolha —</option>'}${t.candidatos.map(opcao).join('')}</select>
+      <p class="small muted" style="margin-top:8px">${t.sugestao ? `Sugestão: <b>${esc(t.sugestao.nome)}</b>, o próximo da fila que está livre e tem o nível.` : 'Ninguém da fila está livre e com o nível; escolher alguém marcado com ⚠ é por sua conta.'}
+      ${esc(t.atual)} recebe o aviso de que saiu da agenda.</p>`
+    : '<p class="small muted">Não há outra pessoa na equipe para assumir.</p>'}
+    <div class="row" style="margin-top:16px"><span class="grow"></span><button class="btn ghost" data-cancelar>Cancelar</button>
+      ${t.candidatos.length ? '<button class="btn" data-trocar>Confirmar troca</button>' : ''}</div>`, (m, fechar) => {
+    m.querySelector('[data-cancelar]').onclick = fechar;
+    m.querySelector('[data-trocar]')?.addEventListener('click', async () => {
+      const id = +m.querySelector('#troca-novo').value;
+      if (!id) return toast('Escolha quem vai assumir.', true);
+      const c = t.candidatos.find(x => x.id === id);
+      if (c && !c.apto && !confirm(`${c.nome}: ${c.motivo}. Trocar mesmo assim?`)) return;
+      if (await tentar(() => api('POST', `/api/atribuicoes/${atId}/troca`, { operador_id: id }))) {
+        fechar(); toast(`${t.atual} saiu; ${c ? c.nome : 'a nova pessoa'} assumiu.`); depois();
+      }
+    });
+  });
+}
+
 // ------------------------------------------------------------ AGENDA (chefe)
 let diaAgenda = hojeISO();
 
@@ -398,8 +436,9 @@ async function telaEscalas() {
       <td>${i.cancelado ? '<span class="chip r">cancelada</span>'
         : i.imprevisto ? `<span class="chip r" title="${esc(i.imprevisto)}">imprevisto · precisa trocar</span>`
         : i.estado !== 'confirmada' ? '<span class="chip">sugerida</span>'
-        : i.aviso ? '<span class="chip y">mudou · aguardando ciente</span>'
-        : i.ciente ? '<span class="chip g">ciente</span>' : '<span class="chip">aguardando ciente</span>'}</td>
+        : i.ciente ? '<span class="chip g">ciente</span>'
+        : i.ciente_atrasado ? `<span class="chip r" title="Prazo era ${esc(quandoCurto(i.ciente_prazo))}">sem ciente no prazo</span>`
+        : `<span class="chip ${i.aviso ? 'y' : ''}">${i.aviso ? 'mudou · ' : ''}aguardando ciente${i.ciente_prazo ? ' · até ' + esc(quandoCurto(i.ciente_prazo)) : ''}</span>`}</td>
       <td>${chipChecklist(i.checklist) || '<span class="muted">—</span>'}</td>
       <td><a class="btn ghost sm" href="#/gravacao/${i.agendamento_id}">Abrir</a></td>
     </tr>`;
@@ -415,6 +454,14 @@ async function telaEscalas() {
         `<option value="${p.id}" ${String(p.id) === String(escPessoa) ? 'selected' : ''}>${esc(p.nome)}</option>`).join('')}</select>
     </div>
     <p class="sync">${esc(dataLonga(escInicio))}${escDias > 1 ? ' até ' + esc(dataLonga(fim)).toLowerCase() : ''} · horas confirmadas, sem contar preparação</p>
+    ${(d.sem_ciente || []).length ? `<div class="card cancel-alerta painel">
+      <h2>Sem ciente no prazo <span class="chip r">${d.sem_ciente.length}</span></h2>
+      <p class="small muted">O operador não tocou em “Estou ciente” dentro do prazo. Cobre pelo WhatsApp ou troque — a troca já sugere o próximo da fila.</p>
+      <div class="tablewrap"><table><tbody>${d.sem_ciente.map(x => `<tr>
+        <td class="quando"><b>${esc(diaCurto(x.inicio))}</b></td><td class="mono">${hm(x.inicio)}–${hm(x.fim)}</td>
+        <td>${esc(x.sala || '—')}</td><td class="cli">${esc(x.operador)} · ${esc(x.cliente || '—')}<br><span class="small muted">prazo era ${esc(quandoCurto(x.prazo))}</span></td>
+        <td><button class="btn sm" data-troca="${x.atribuicao_id}">Trocar operador</button></td></tr>`).join('')}
+      </tbody></table></div></div>` : ''}
     ${d.trocar.length ? `<div class="card cancel-alerta painel">
       <h2>Precisa trocar operador <span class="chip r">${d.trocar.length}</span></h2>
       <p class="small muted">A pessoa lançou um imprevisto depois de confirmada. Ela continua escalada até você trocar.</p>
@@ -458,6 +505,7 @@ async function telaEscalas() {
         : '<p class="vazio-linha">Nenhuma gravação no período.</p>'}
       </section>`).join('')}`;
   const ir = () => telaEscalas();
+  $app.querySelectorAll('[data-troca]').forEach(b => b.onclick = () => trocarOperador(+b.dataset.troca, ir));
   $app.querySelectorAll('[data-mover]').forEach(b => b.onclick = () => { escInicio = somaDias(escInicio, escDias * +b.dataset.mover); ir(); });
   $app.querySelector('#esc-ini').onchange = e => { if (e.target.value) { escInicio = e.target.value; ir(); } };
   $app.querySelector('#esc-dias').onchange = e => { escDias = +e.target.value; ir(); };
@@ -486,7 +534,8 @@ function cardAgendamento(a) {
         <div class="op">
           <select data-slot="${i}">${opcoes(tr.candidatos, at ? at.operador_id : null)}</select>
           ${at ? `<span class="chip ${at.estado === 'confirmada' ? 'g' : ''}">${at.estado === 'confirmada' ? 'confirmada' : 'sugerida'}</span>` : ''}
-          ${at && at.estado === 'confirmada' ? (at.ciente ? '<span class="chip g">operador ciente</span>' : '<span class="chip">aguardando ciente</span>') : ''}
+          ${chipCiente(at)}
+          ${at && at.ciente_atrasado ? `<button class="btn sm" data-troca="${at.id}">Trocar operador</button>` : ''}
           ${at && at.aviso ? `<span class="chip y" title="${esc(at.aviso)}">avisado da mudança</span>` : ''}
           ${at && at.imprevisto ? `<span class="chip r" title="${esc(at.imprevisto)}">imprevisto · precisa trocar</span>` : ''}
           ${at && at.telefone ? `<a class="btn ghost sm" target="_blank" rel="noopener" href="${esc(whatsapp(at.telefone, mensagemWhats(a)))}">WhatsApp</a>` : ''}
@@ -563,6 +612,7 @@ function ligarCards(lista) {
       for (const bloco of card.querySelectorAll('.turno')) if (!(await enviarTurno(bloco, 'confirmada'))) break;
       telaAgenda();
     });
+    card.querySelectorAll('[data-troca]').forEach(b => b.onclick = () => trocarOperador(+b.dataset.troca, telaAgenda));
     card.querySelector('[data-forcar]')?.addEventListener('click', async () => {
       if (await tentar(() => api('PATCH', `/api/agendamentos/${a.id}`, { forcar_operador: true }))) telaAgenda();
     });
@@ -652,7 +702,10 @@ async function telaMinha() {
           ${descricaoHtml(a)}
           <div class="row" style="margin-top:10px">${minha && minha.ciente
             ? '<span class="chip g">✓ ciente</span>'
-            : `<button class="btn sm" data-ciente="${a.id}">${a.cancelado ? 'Entendi, está cancelada' : 'Estou ciente'}</button>`}
+            : `<button class="btn sm" data-ciente="${a.id}">${a.cancelado ? 'Entendi, está cancelada' : 'Estou ciente'}</button>
+              ${a.meu_ciente && a.meu_ciente.prazo ? `<span class="prazo-ciente ${a.meu_ciente.atrasado ? 'atrasado' : ''}">${a.meu_ciente.atrasado
+                ? `Prazo passou (${esc(quandoCurto(a.meu_ciente.prazo))}) — confirme agora`
+                : `Confirme até ${esc(quandoCurto(a.meu_ciente.prazo))}`}</span>` : ''}`}
             ${a.cancelado ? '' : `<a class="btn ghost sm" href="#/gravacao/${a.id}">Abrir gravação e checklist</a>`}</div>
         </div>`;
       }).join('')}`).join('') : '<div class="vazio">Nenhuma gravação confirmada para você ainda.</div>'}`;
@@ -1016,6 +1069,7 @@ async function telaConfig() {
       <div class="field"><label>Teto de horas por pessoa no dia (0 desliga)</label><input name="teto_horas_dia" type="number" min="0" max="24" step="0.5" value="${esc(c.teto_horas_dia)}"></div>
       <p class="small muted">Ninguém é escalado automaticamente além do teto: a gravação vai para o próximo da fila (Equipe) e, se ninguém couber, fica “falta operador”. Escalar acima do teto só à mão, com confirmação.</p>
       <div class="field"><label>Equilíbrio na semana, em horas (0 desliga)</label><input name="equilibrio_semana_horas" type="number" min="0" max="60" step="0.5" value="${esc(c.equilibrio_semana_horas)}"></div>
+      <div class="field"><label>Prazo para o operador dar “Estou ciente”, em horas (0 desliga)</label><input name="prazo_ciente_horas" type="number" min="0" max="168" step="1" value="${esc(c.prazo_ciente_horas)}"></div>
       <p class="small muted">Quem já tem essas horas a mais na semana do que o colega disponível com menos horas passa a vez. Entre os que estão equilibrados, vale a ordem da fila.</p>
       <p class="small muted">Reserva mais longa que isso é dividida em turnos de tamanho parecido, cada um com um operador. Ninguém pega dois turnos seguidos.</p>
       <h3>Reservas sem operador</h3>
