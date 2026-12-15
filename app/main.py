@@ -424,6 +424,9 @@ async def trocar_operador(at_id: int, dados: Troca, u: Usuario = Depends(so_chef
         t = escala.turno_de(ag, turno)
         if not t:
             raise HTTPException(400, "Esse turno não existe mais nesta gravação.")
+        if not ciente.estado(at)["atrasado"]:
+            raise HTTPException(400, "Por aqui só se troca quem está sem ciente no prazo (e antes do fim da "
+                                     "gravação). Para outras trocas, use a Agenda.")
         novo = s.get(Usuario, dados.operador_id)
         if not novo or not novo.ativo:
             raise HTTPException(400, "Essa pessoa não existe ou está desativada.")
@@ -649,6 +652,8 @@ async def definir_operadores(ag_id: int, dados: DefinirOperadores, u: Usuario = 
             if op_id in atuais:
                 if atuais[op_id].estado != dados.estado:
                     atuais[op_id].estado = dados.estado
+                    if dados.estado != "confirmada":  # ao reconfirmar, o ciente é pedido de novo, com prazo novo
+                        atuais[op_id].ciente_pedido_em = atuais[op_id].ciente_em = None
             else:
                 ag.atribuicoes.append(Atribuicao(operador_id=op_id, estado=dados.estado, origem="manual",
                                                  turno=dados.turno))

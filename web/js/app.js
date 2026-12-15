@@ -324,14 +324,16 @@ async function trocarOperador(atId, depois) {
     <div class="row" style="margin-top:16px"><span class="grow"></span><button class="btn ghost" data-cancelar>Cancelar</button>
       ${t.candidatos.length ? '<button class="btn" data-trocar>Confirmar troca</button>' : ''}</div>`, (m, fechar) => {
     m.querySelector('[data-cancelar]').onclick = fechar;
-    m.querySelector('[data-trocar]')?.addEventListener('click', async () => {
+    const botao = m.querySelector('[data-trocar]');
+    botao?.addEventListener('click', async () => {
       const id = +m.querySelector('#troca-novo').value;
       if (!id) return toast('Escolha quem vai assumir.', true);
       const c = t.candidatos.find(x => x.id === id);
       if (c && !c.apto && !confirm(`${c.nome}: ${c.motivo}. Trocar mesmo assim?`)) return;
-      if (await tentar(() => api('POST', `/api/atribuicoes/${atId}/troca`, { operador_id: id }))) {
-        fechar(); toast(`${t.atual} saiu; ${c ? c.nome : 'a nova pessoa'} assumiu.`); depois();
-      }
+      botao.disabled = true;  // evita trocar duas vezes no clique duplo
+      const r = await tentar(() => api('POST', `/api/atribuicoes/${atId}/troca`, { operador_id: id }));
+      fechar(); depois();
+      if (r) toast(`${t.atual} saiu; ${c ? c.nome : 'a nova pessoa'} assumiu.`);
     });
   });
 }
@@ -1069,8 +1071,9 @@ async function telaConfig() {
       <div class="field"><label>Teto de horas por pessoa no dia (0 desliga)</label><input name="teto_horas_dia" type="number" min="0" max="24" step="0.5" value="${esc(c.teto_horas_dia)}"></div>
       <p class="small muted">Ninguém é escalado automaticamente além do teto: a gravação vai para o próximo da fila (Equipe) e, se ninguém couber, fica “falta operador”. Escalar acima do teto só à mão, com confirmação.</p>
       <div class="field"><label>Equilíbrio na semana, em horas (0 desliga)</label><input name="equilibrio_semana_horas" type="number" min="0" max="60" step="0.5" value="${esc(c.equilibrio_semana_horas)}"></div>
-      <div class="field"><label>Prazo para o operador dar “Estou ciente”, em horas (0 desliga)</label><input name="prazo_ciente_horas" type="number" min="0" max="168" step="1" value="${esc(c.prazo_ciente_horas)}"></div>
       <p class="small muted">Quem já tem essas horas a mais na semana do que o colega disponível com menos horas passa a vez. Entre os que estão equilibrados, vale a ordem da fila.</p>
+      <div class="field"><label>Prazo para o operador dar “Estou ciente”, em horas (0 desliga)</label><input name="prazo_ciente_horas" type="number" min="0" max="168" step="1" value="${esc(c.prazo_ciente_horas)}"></div>
+      <p class="small muted">Conta de quando a gravação é confirmada para a pessoa (ou de quando a reserva muda) e nunca passa do início. Passou, ela aparece em “Sem ciente no prazo” na Escala da equipe, com o botão de troca.</p>
       <p class="small muted">Reserva mais longa que isso é dividida em turnos de tamanho parecido, cada um com um operador. Ninguém pega dois turnos seguidos.</p>
       <h3>Reservas sem operador</h3>
       <div class="field"><label>Palavras na descrição que indicam “só espaço” (separadas por vírgula)</label>

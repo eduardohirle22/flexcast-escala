@@ -146,8 +146,10 @@ def test_operador_ve_ate_quando_confirmar(chefe, monkeypatch):
 
 
 # ------------------------------------------------------------------ troca
-def test_troca_sugere_o_proximo_da_fila_e_troca(chefe):
+def test_troca_sugere_o_proximo_da_fila_e_troca(chefe, monkeypatch):
     at_id = _escalar(chefe, 99302, "Ana")
+    _pedido(at_id, INI - timedelta(days=3))
+    monkeypatch.setattr(ciente, "agora", lambda: INI - timedelta(hours=2))
     assert entrar("ana").get(f"/api/atribuicoes/{at_id}/troca").status_code == 403
     sug = chefe.get(f"/api/atribuicoes/{at_id}/troca").json()
     assert sug["atual"] == "Ana" and sug["sugestao"] and sug["sugestao"]["nome"] not in ("Ana", "Caio")
@@ -161,12 +163,43 @@ def test_troca_sugere_o_proximo_da_fila_e_troca(chefe):
         assert s.query(Historico).filter(Historico.texto.like("%trocou Ana%")).count() >= 1
 
 
-def test_troca_respeita_uma_sala_por_vez(chefe):
+def test_troca_respeita_uma_sala_por_vez(chefe, monkeypatch):
     """Caio está na sala 2138 no mesmo horário: não pode assumir a 2139."""
     _escalar(chefe, 99301, "Caio")
     at_id = _escalar(chefe, 99302, "Ana")
+    _pedido(at_id, INI - timedelta(days=3))
+    monkeypatch.setattr(ciente, "agora", lambda: INI - timedelta(hours=2))
     sug = chefe.get(f"/api/atribuicoes/{at_id}/troca").json()
     assert sug["sugestao"] is None or sug["sugestao"]["nome"] != "Caio"
     r = chefe.post(f"/api/atribuicoes/{at_id}/troca", json={"operador_id": ids()["Caio"]})
     assert r.status_code == 409 and "duas salas" in r.json()["detail"]
     assert chefe.post("/api/atribuicoes/999999/troca", json={"operador_id": ids()["Bruno"]}).status_code == 404
+
+
+# ------------------------------------------------------------------ revisão
+def test_reconfirmar_pede_ciente_de_novo_com_prazo_novo(chefe):
+    at_id = _escalar(chefe, 99302, "Ana")
+    entrar("ana").post("/api/minha-escala/ciente", json={"agendamento_id": _ag(99302)})
+    _pedido(at_id, INI - timedelta(days=10))
+    _escalar(chefe, 99302, "Ana", "sugerida")
+    with sessao() as s:
+        at = s.get(Atribuicao, at_id)
+        assert at.ciente_pedido_em is None and at.ciente_em is None
+    _escalar(chefe, 99302, "Ana", "confirmada")
+    with sessao() as s:
+        at = s.get(Atribuicao, at_id)
+        assert at.ciente_pedido_em is not None and at.ciente_pedido_em != INI - timedelta(days=10)
+        assert at.ciente_em is None
+
+
+def test_troca_so_para_quem_esta_sem_ciente_no_prazo(chefe, monkeypatch):
+    at_id = _escalar(chefe, 99302, "Ana")
+    bruno = {"operador_id": ids()["Bruno"]}
+    _pedido(at_id, INI - timedelta(days=3))
+    monkeypatch.setattr(ciente, "agora", lambda: INI - timedelta(days=2, hours=5))  # ainda no prazo
+    r = chefe.post(f"/api/atribuicoes/{at_id}/troca", json=bruno)
+    assert r.status_code == 400 and "Agenda" in r.json()["detail"]
+    monkeypatch.setattr(ciente, "agora", lambda: INI + timedelta(hours=5))  # gravação já acabou
+    assert chefe.post(f"/api/atribuicoes/{at_id}/troca", json=bruno).status_code == 400
+    with sessao() as s:
+        assert s.get(Atribuicao, at_id).operador.nome == "Ana"
