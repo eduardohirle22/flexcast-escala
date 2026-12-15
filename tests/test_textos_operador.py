@@ -31,3 +31,9 @@ def test_nome_do_app_e_flexcast_agenda_para_todos():
         assert 'class="brand-app">Escala<' not in texto, nome
     assert '"name": "FlexCast Agenda"' in (RAIZ / "web/manifest.webmanifest").read_text(encoding="utf-8")
     assert '<span class="brand-app">Agenda</span>' in (RAIZ / "web/index.html").read_text(encoding="utf-8")
+
+
+def test_nome_de_quem_esta_logado_aparece_em_qualquer_tela():
+    css = (RAIZ / "web/css/app.css").read_text(encoding="utf-8")
+    assert not re.search(r"\.who \.nome \{ display: none; \}", css), "o nome não pode sumir em telas menores"
+    assert "document.getElementById('quem')" in JS and "primeiroNome" in JS

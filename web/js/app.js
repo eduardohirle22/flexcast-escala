@@ -149,7 +149,10 @@ function iniciais(nome) {
 
 function iniciar() {
   document.getElementById('topbar').hidden = false;
-  document.getElementById('quem').textContent = eu.nome;
+  // nome de quem está logado: completo no computador, só o primeiro nome no celular
+  const quem = document.getElementById('quem'), primeiroNome = (eu.nome || '').trim().split(/\s+/)[0];
+  quem.innerHTML = `<span class="longo">${esc(eu.nome)}</span><span class="curto">${esc(primeiroNome)}</span>`;
+  quem.title = eu.nome;
   document.getElementById('avatar').textContent = iniciais(eu.nome);
   const bs = document.getElementById('minha-senha');
   bs.hidden = !LOCAL(); bs.onclick = formMinhaSenha;

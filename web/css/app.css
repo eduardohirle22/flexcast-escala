@@ -100,7 +100,9 @@ a { color: var(--success); text-underline-offset: 3px; }
 .tabs a[href="#/equipe"] { --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='9' cy='8' r='3.5'/%3E%3Cpath d='M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5M16 4.8a3.5 3.5 0 0 1 0 6.4M18.5 14.8c1.7.8 2.7 2.5 3 5.2'/%3E%3C/svg%3E"); }
 .tabs a[href="#/config"] { --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 7h9M17 7h3M4 17h3M11 17h9'/%3E%3Ccircle cx='15' cy='7' r='2.2'/%3E%3Ccircle cx='9' cy='17' r='2.2'/%3E%3C/svg%3E"); }
 .who { display: flex; align-items: center; gap: 10px; color: var(--text-secondary); font-size: 13px; }
-.who .nome { font-family: var(--font-sub); font-weight: 500; }
+.who .nome { font-family: var(--font-sub); font-weight: 500; color: var(--text-body, #fff); white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
+.who .nome .curto { display: none; }
 .avatar {
   width: 34px; height: 34px; border-radius: 50%; flex: none;
   background: var(--green);
@@ -355,7 +357,7 @@ td.fila .btn.sm { padding: 2px 8px; }
   .layout { grid-template-columns: 1fr; }
   .side { position: static; }
 }
-@media (max-width: 1120px) { .who .nome { display: none; } }
+@media (max-width: 1120px) { .who .nome { max-width: 150px; } }
 @media (min-width: 761px) and (max-width: 1000px) {
   .topbar { flex-wrap: wrap; gap: 0 16px; padding-top: 10px; }
   .who { margin-left: auto; }
@@ -369,7 +371,9 @@ td.fila .btn.sm { padding: 2px 8px; }
   .brand-logo { height: 24px; }
   .brand-app { font-size: 11px; letter-spacing: 3px; padding-left: 10px; }
   .who { margin-left: auto; gap: 6px; }
-  .who .nome { display: none; }
+  .who .nome { max-width: 92px; font-size: 12px; }
+  .who .nome .longo { display: none; }
+  .who .nome .curto { display: inline; }
   .who .btn.sm { padding: 4px 9px; }
   /* menu fixo embaixo, ao alcance do polegar */
   .tabs {
