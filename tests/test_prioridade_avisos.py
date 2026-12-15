@@ -205,10 +205,12 @@ def test_mudanca_de_horario_avisa_e_pede_ciente(chefe):
 def test_estudio_e_descricao_mudados_avisam(chefe):
     caio = entrar("caio")
     _gravar(_r(96002))
-    _escalar_caio(chefe, 96002)
+    aid = _escalar_caio(chefe, 96002)
     _gravar(_r(96002, notes="TIPO: Gravação\nBRIEFING: trazer teleprompter", sala=2139))
     aviso = _meu(caio, 96002)["meu_aviso"]
     assert "Estúdio mudou" in aviso and "descrição da reserva mudou" in aviso
+    # tira o Caio: a reserva agora está em outra sala no mesmo horário das próximas (uma sala por vez)
+    chefe.put(f"/api/agendamentos/{aid}/operadores", json={"operador_ids": []})
 
 
 def test_cancelamento_avisa(chefe):

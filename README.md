@@ -15,6 +15,8 @@ Agenda dos estúdios (puxada do Conexa) e escala dos operadores — passo 8 do M
 3. **Distribuição**: o app sugere quem opera cada gravação, respeitando:
    - disponibilidade de (início − 30 min de preparação) até (fim + 30 min de pós-gravação);
    - sem sobreposição com outra gravação do mesmo operador;
+   - **ninguém opera duas salas ao mesmo tempo**: regra fixa, vale também quando o admin escala à mão
+     (a pessoa aparece bloqueada ⛔ e o servidor recusa). Só a preparação/pós encostando pode, com confirmação;
    - nível do operador ≥ nível exigido (Live, Transmissão, Vertical = nível 2; Externa = 3 — configurável);
    - preferência por quem já está no mesmo estúdio logo antes/depois, depois quem tem menos horas no dia,
      nível mais próximo do exigido (guarda os seniores) e menos horas na semana;

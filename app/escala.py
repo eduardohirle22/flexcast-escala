@@ -199,6 +199,7 @@ class Situacao:
     operadores: list[Usuario]
     janelas: dict[int, list] = field(default_factory=dict)
     ocupacao: dict[int, list] = field(default_factory=dict)  # operador → [(ini, fim, agendamento_id, sala, turno)]
+    gravando: dict[int, list] = field(default_factory=dict)  # operador → [(ini, fim, agendamento_id, sala)] sem folgas
     minutos_semana: dict[int, int] = field(default_factory=dict)
 
     def janela_trabalho(self, ag: Agendamento, t: Turno | None = None):
@@ -207,11 +208,23 @@ class Situacao:
         return (t.inicio - (self.folga_antes if t.indice == 1 else timedelta()),
                 t.fim + (self.folga_depois if t.indice == t.total else timedelta()))
 
+    def outra_sala(self, op_id: int, ag: Agendamento, t: Turno | None = None) -> str:
+        """Outra gravação em que a pessoa já está no mesmo horário de gravação (sem contar preparação).
+        Regra fixa: ninguém opera duas salas ao mesmo tempo — nem o admin pode forçar."""
+        t = t or turnos(ag)[0]
+        for o_ini, o_fim, ag_id, sala in self.gravando.get(op_id, []):
+            if ag_id != ag.id and sala != ag.sala_nome and o_ini < t.fim and t.inicio < o_fim:
+                return f"já opera {sala} das {o_ini:%H:%M} às {o_fim:%H:%M}"
+        return ""
+
     def motivo_inapto(self, op: Usuario, ag: Agendamento, t: Turno | None = None) -> str | None:
         t = t or turnos(ag)[0]
         ini, fim = self.janela_trabalho(ag, t)
         if op.nivel < ag.nivel_exigido:
             return f"nível {op.nivel} < {ag.nivel_exigido}"
+        outra = self.outra_sala(op.id, ag, t)
+        if outra:
+            return outra
         if not any(a <= ini and fim <= b for a, b in self.janelas.get(op.id, [])):
             return "fora da disponibilidade"
         for o_ini, o_fim, ag_id, _, o_turno in self.ocupacao.get(op.id, []):
@@ -236,6 +249,7 @@ class Situacao:
         t = t or turnos(ag)[0]
         ini, fim = self.janela_trabalho(ag, t)
         self.ocupacao.setdefault(op_id, []).append((ini, fim, ag.id, ag.sala_nome, t.indice))
+        self.gravando.setdefault(op_id, []).append((t.inicio, t.fim, ag.id, ag.sala_nome))
 
 
 def montar_situacao(s, dia: date) -> Situacao:
@@ -292,7 +306,8 @@ def candidatos(sit: Situacao, ag: Agendamento, t: Turno | None = None) -> list[d
         # operadores na ordem da fila; admins (que também operam) só depois de todos os operadores
         chave = (op.papel == "chefe", op.prioridade or 0, not sit.emendado(op.id, ag, t), sit.minutos_dia(op.id),
                  abs(op.nivel - ag.nivel_exigido), sit.minutos_semana.get(op.id, 0), op.nome)
-        out.append({"op": op, "apto": motivo is None, "motivo": motivo or "", "chave": chave})
+        out.append({"op": op, "apto": motivo is None, "motivo": motivo or "", "chave": chave,
+                    "outra_sala": sit.outra_sala(op.id, ag, t)})
     # equilíbrio na semana: quem já tem `faixa` horas a mais que o operador apto com menos horas passa a vez
     try:
         faixa = int(float(ajustes.ler("equilibrio_semana_horas") or 0) * 60)

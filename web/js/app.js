@@ -336,7 +336,7 @@ function cardAgendamento(a) {
   const cls = a.cancelado ? 'cancel' : semOp ? 'semop' : falta ? 'falta' : sug ? 'sug' : 'ok';
   const turnos = a.turnos && a.turnos.length ? a.turnos : [{ indice: 1, total: 1, inicio: a.inicio, fim: a.fim, atribuicoes: a.atribuicoes, candidatos: a.candidatos }];
   const opcoes = (cands, sel) => `<option value="">— sem operador —</option>` + (cands || []).map(c =>
-    `<option value="${c.id}" ${sel === c.id ? 'selected' : ''}>${c.apto ? '✓' : '✗'} ${esc(c.nome)} (N${c.nivel})${c.motivo ? ' — ' + esc(c.motivo) : ''}</option>`).join('');
+    `<option value="${c.id}" ${sel === c.id ? 'selected' : ''} ${c.bloqueado && sel !== c.id ? 'disabled' : ''}>${c.bloqueado ? '⛔' : c.apto ? '✓' : '✗'} ${esc(c.nome)} (N${c.nivel})${c.bloqueado ? ' — ' + esc(c.outra_sala) : c.motivo ? ' — ' + esc(c.motivo) : ''}</option>`).join('');
   const blocoTurno = tr => {
     const slots = [];
     for (let i = 0; i < Math.max(a.necessarios, tr.atribuicoes.length); i++) slots.push(tr.atribuicoes[i] || null);
@@ -412,6 +412,8 @@ function ligarCards(lista) {
     card.querySelectorAll('.turno').forEach(bloco => bloco.querySelectorAll('select[data-slot]').forEach(s => s.onchange = async () => {
       const tr = (a.turnos || []).find(x => x.indice === +bloco.dataset.turno) || a;
       const c = (tr.candidatos || []).find(c => c.id === +s.value);
+      // duas salas ao mesmo tempo nunca: o servidor também recusa
+      if (c && c.bloqueado) { toast(`${c.nome} ${c.outra_sala}: ninguém opera duas salas ao mesmo tempo.`, true); telaAgenda(); return; }
       if (c && !c.apto && !confirm(`${c.nome}: ${c.motivo}. Escalar mesmo assim?`)) { telaAgenda(); return; }
       await enviarTurno(bloco, 'confirmada'); telaAgenda();
     }));

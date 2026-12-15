@@ -284,10 +284,14 @@ def test_confirmacao_e_visao_do_operador(chefe):
 def test_troca_manual_e_aviso_de_conflito(chefe):
     i = ids()
     ag = {a["conexa_id"]: a for a in chefe.get(f"/api/agenda?data={HOJE}").json()["agendamentos"]}
-    assert chefe.put(f"/api/agendamentos/{ag[817]['id']}/operadores", json={"operador_ids": [i["Ana"]]}).status_code == 200
-    a = next(x for x in chefe.get(f"/api/agenda?data={HOJE}").json()["agendamentos"] if x["conexa_id"] == 817)
+    # a Ana está no Studio Flex 08–17: a Live das 13–17 em outra sala seria operar duas salas ao mesmo tempo
+    r = chefe.put(f"/api/agendamentos/{ag[817]['id']}/operadores", json={"operador_ids": [i["Ana"]]})
+    assert r.status_code == 409 and "duas salas" in r.json()["detail"]
+    # na transmissão das 21:30 ela está livre: o admin pode escalar, e o app avisa que falta nível
+    assert chefe.put(f"/api/agendamentos/{ag[757]['id']}/operadores", json={"operador_ids": [i["Ana"]]}).status_code == 200
+    a = next(x for x in chefe.get(f"/api/agenda?data={HOJE}").json()["agendamentos"] if x["conexa_id"] == 757)
     assert a["atribuicoes"][0]["operador"] == "Ana" and any("nível" in av for av in a["avisos"])
-    chefe.put(f"/api/agendamentos/{ag[817]['id']}/operadores", json={"operador_ids": [i["Caio"]]})
+    chefe.put(f"/api/agendamentos/{ag[757]['id']}/operadores", json={"operador_ids": []})
 
 
 def test_folga_gera_aviso(chefe):

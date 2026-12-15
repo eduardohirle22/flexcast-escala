@@ -122,7 +122,9 @@ def _agendamento(ag: Agendamento, sit: escala.Situacao | None = None, s=None) ->
     if sit is not None:
         for t, dt in zip(ts, d["turnos"]):
             dt["candidatos"] = [{"id": c["op"].id, "nome": c["op"].nome, "nivel": c["op"].nivel,
-                                 "apto": c["apto"], "motivo": c["motivo"]} for c in escala.candidatos(sit, ag, t)]
+                                 "apto": c["apto"], "motivo": c["motivo"], "bloqueado": bool(c["outra_sala"]),
+                                 "outra_sala": c["outra_sala"]}
+                                for c in escala.candidatos(sit, ag, t)]
         d["candidatos"] = d["turnos"][0]["candidatos"]
         d["avisos"] = escala.conflitos(s, ag, sit)
     return d
@@ -477,6 +479,14 @@ async def definir_operadores(ag_id: int, dados: DefinirOperadores, u: Usuario = 
         if dados.turno > len(escala.turnos(ag)):
             raise HTTPException(400, "Esse turno não existe nesta gravação.")
         atuais = {at.operador_id: at for at in ag.atribuicoes if (at.turno or 1) == dados.turno}
+        t = escala.turno_de(ag, dados.turno)
+        sit = escala.montar_situacao(s, t.inicio.date())
+        for op_id in dados.operador_ids:
+            outra = "" if op_id in atuais else sit.outra_sala(op_id, ag, t)
+            if outra:
+                alvo = s.get(Usuario, op_id)
+                raise HTTPException(409, f"{alvo.nome if alvo else 'Esta pessoa'} {outra}: "
+                                         "ninguém opera duas salas ao mesmo tempo.")
         for op_id, at in atuais.items():
             if op_id not in dados.operador_ids:
                 escala.sair(s, at, ag, "o admin escalou outra pessoa")
