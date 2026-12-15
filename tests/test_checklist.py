@@ -146,3 +146,37 @@ def test_pendente_aparece_para_admin_e_operador(chefe, monkeypatch):
     minhas = entrar("caio").get("/api/minha-escala").json()
     assert {p["conexa_id"] for p in minhas["checklist_pendente"]} == {99201, 99202}
     assert entrar("ana").get("/api/minha-escala").json()["checklist_pendente"] == []
+
+
+# ------------------------------------------------------------------ revisão final
+def test_primeira_marcacao_simultanea_nao_quebra(chefe):
+    """Dois operadores marcam ao mesmo tempo a 1ª vez: o segundo encontra o checklist já criado."""
+    from app import checklist as ck_mod
+    from app.db import Checklist, Usuario
+    aid = _id(99202)
+    with sessao() as s:
+        s.query(Checklist).filter_by(agendamento_id=aid).delete()
+    with sessao() as a:
+        ag = a.get(Agendamento, aid)
+        assert ag.checklist is None  # sessão A ainda não viu checklist
+        with sessao() as b:  # sessão B cria antes
+            ck_mod.marcar(b, b.get(Agendamento, aid), 0, True, b.query(Usuario).filter_by(nome="Caio").one())
+        ck_mod.marcar(a, ag, 1, True, a.query(Usuario).filter_by(nome="Caio").one())
+    with sessao() as s:
+        assert ck_mod.status(s.get(Agendamento, aid), s.get(Agendamento, aid).checklist)["feitos"] == 2
+
+
+def test_lista_mudou_antes_da_primeira_marcacao_nao_marca_item_errado(chefe):
+    from app.db import Checklist
+    aid = _id(99202)
+    with sessao() as s:
+        s.query(Checklist).filter_by(agendamento_id=aid).delete()
+    caio = entrar("caio")
+    texto_visto = caio.get(f"/api/gravacoes/{aid}").json()["checklist"]["itens"][3]["texto"]
+    antes = ajustes.ler("checklist_itens")
+    try:
+        chefe.put("/api/config", json={"checklist_itens": "Item novo A\nItem novo B\nItem novo C\nItem novo D"})
+        r = caio.put(f"/api/gravacoes/{aid}/checklist/3", json={"marcado": True, "texto": texto_visto})
+        assert r.status_code == 409 and "recarregue" in r.json()["detail"].lower()
+    finally:
+        ajustes.gravar({"checklist_itens": antes})

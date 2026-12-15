@@ -5,11 +5,18 @@ atrasada (passou o dia seguinte ao fim) · concluida · nao_se_aplica (cancelada
 import json
 from datetime import datetime, time, timedelta
 
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+
 from . import ajustes, escala
 from .db import Agendamento, Checklist, Historico, Usuario
 from .db import agora as _agora
 
 LINK_MAX = 500
+
+
+class ListaMudou(ValueError):
+    """O item que a pessoa viu não é mais o desse número (a lista mudou antes da 1ª marcação)."""
 
 
 def agora() -> datetime:
@@ -56,12 +63,27 @@ def detalhe(ag: Agendamento, ck: Checklist | None) -> dict:
             "concluido_por": ck.concluido_por if ck else ""}
 
 
+def _travado(s, ag_id: int) -> Checklist | None:
+    # trava a linha e relê do banco: dois operadores marcando juntos não apagam a marca um do outro
+    q = (select(Checklist).where(Checklist.agendamento_id == ag_id).with_for_update()
+         .execution_options(populate_existing=True))
+    return s.scalars(q).first()
+
+
 def obter(s, ag: Agendamento) -> Checklist:
-    """O checklist da gravação; na primeira vez copia os itens de Configurações."""
-    if ag.checklist is None:
-        ag.checklist = Checklist(itens=json.dumps(_itens(None), ensure_ascii=False), marcas="{}")
-        s.flush()
-    return ag.checklist
+    """O checklist da gravação (travado para alterar); na primeira vez copia os itens de Configurações."""
+    ck = _travado(s, ag.id)
+    if ck is None:
+        try:
+            with s.begin_nested():  # outro operador pode criar no mesmo instante
+                ck = Checklist(agendamento_id=ag.id, itens=json.dumps(_itens(None), ensure_ascii=False),
+                               marcas="{}")
+                s.add(ck)
+                s.flush()
+        except IntegrityError:
+            ck = _travado(s, ag.id)
+    s.expire(ag, ["checklist"])
+    return ck
 
 
 def _editavel(s, ag: Agendamento) -> Checklist:
@@ -73,10 +95,13 @@ def _editavel(s, ag: Agendamento) -> Checklist:
     return ck
 
 
-def marcar(s, ag: Agendamento, indice: int, marcado: bool, u: Usuario):
+def marcar(s, ag: Agendamento, indice: int, marcado: bool, u: Usuario, texto: str | None = None):
     ck = _editavel(s, ag)
-    if not 0 <= indice < len(_itens(ck)):
+    itens = _itens(ck)
+    if not 0 <= indice < len(itens):
         raise ValueError("Item do checklist não existe.")
+    if texto is not None and itens[indice] != texto:
+        raise ListaMudou("A lista do checklist mudou. Recarregue a página e marque de novo.")
     marcas = _marcas(ck)
     if marcado:
         marcas[str(indice)] = {"por": u.nome, "por_id": u.id, "em": agora().isoformat(timespec="minutes")}

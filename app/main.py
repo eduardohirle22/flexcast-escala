@@ -402,6 +402,8 @@ def _acao_checklist(ag_id: int, u: Usuario, fn) -> dict:
         ag = _gravacao(s, ag_id, u)
         try:
             fn(s, ag)
+        except checklist.ListaMudou as e:
+            raise HTTPException(409, str(e))
         except ValueError as e:
             raise HTTPException(400, str(e))
         s.flush()
@@ -416,11 +418,12 @@ async def ver_gravacao(ag_id: int, u: Usuario = Depends(usuario_atual)):
 
 class Marca(BaseModel):
     marcado: bool
+    texto: str | None = Field(None, max_length=1000)  # o item que a pessoa viu (confere se a lista não mudou)
 
 
 @app.put("/api/gravacoes/{ag_id}/checklist/{indice}")
 async def marcar_item(ag_id: int, indice: int, dados: Marca, u: Usuario = Depends(usuario_atual)):
-    return _acao_checklist(ag_id, u, lambda s, ag: checklist.marcar(s, ag, indice, dados.marcado, u))
+    return _acao_checklist(ag_id, u, lambda s, ag: checklist.marcar(s, ag, indice, dados.marcado, u, dados.texto))
 
 
 class Links(BaseModel):

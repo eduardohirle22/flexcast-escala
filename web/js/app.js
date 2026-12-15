@@ -272,14 +272,19 @@ function desenharGravacao(g) {
           <div class="email-modelo"><b>Lembrete</b><p>${esc(g.email_lembrete)}</p><button class="btn ghost sm" data-copiar="lembrete">Copiar lembrete</button></div>
         </section>
       </aside>
-    </div>` : '<div class="note">Esta gravação não tem checklist (cancelada, só espaço ou bloqueio).</div>'}`;
+    </div>` : `<div class="note">Esta gravação não tem checklist (cancelada, só espaço ou bloqueio).</div>
+      ${ck.link_storage || ck.link_drive || ck.concluido_em ? `<section class="card painel">
+        <h2>Material já registrado</h2>
+        ${ck.concluido_em ? `<p class="small">Checklist concluído por ${esc(ck.concluido_por)} em ${esc(dataLonga(ck.concluido_em).toLowerCase())}.</p>` : ''}
+        <p class="small">${ck.link_storage ? `<a href="${esc(ck.link_storage)}" target="_blank" rel="noopener">Abrir storage</a>` : ''}
+          ${ck.link_drive ? ` · <a href="${esc(ck.link_drive)}" target="_blank" rel="noopener">Abrir Drive</a>` : ''}</p></section>` : ''}`}`;
   const acao = async (metodo, url, corpo) => {
     const r = await tentar(() => api(metodo, `/api/gravacoes/${g.id}${url}`, corpo));
     if (r) desenharGravacao(r); else telaGravacao(g.id);
     return r;
   };
   $app.querySelectorAll('[data-item]').forEach(c => c.onchange = () =>
-    acao('PUT', `/checklist/${c.dataset.item}`, { marcado: c.checked }));
+    acao('PUT', `/checklist/${c.dataset.item}`, { marcado: c.checked, texto: ck.itens[+c.dataset.item].texto }));
   const links = () => ({ storage: $app.querySelector('[name=storage]').value.trim(), drive: $app.querySelector('[name=drive]').value.trim() });
   $app.querySelector('#salvar-links')?.addEventListener('click', async () => { if (await acao('PUT', '/links', links())) toast('Links salvos.'); });
   $app.querySelectorAll('[name=storage],[name=drive]').forEach(i => i.onchange = () => acao('PUT', '/links', links()));
