@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import object_session
 
-from . import ajustes, auth, conexa, escala
+from . import ajustes, auth, checklist, conexa, escala
 from .auth import COOKIE, COOKIE_OIDC, ErroLogin, so_chefe, usuario_atual
 from .config import AUTH_MODO, COOKIE_SECURE, ROOT, SESSAO_MAX_HORAS, SYNC_DESLIGADO
 from .db import (Agendamento, Atribuicao, DisponibilidadeSemanal, Excecao, Historico, Saida, Usuario, agora,
@@ -111,6 +111,7 @@ def _agendamento(ag: Agendamento, sit: escala.Situacao | None = None, s=None) ->
         "nota_chefe": ag.nota_chefe, "sem_operador_motivo": ag.sem_operador_motivo or "",
         "forcar_operador": bool(ag.forcar_operador), "necessarios": escala.necessarios(ag),
         "atribuicoes": [_atribuicao(at) for at in ag.atribuicoes],
+        "checklist": checklist.status(ag, ag.checklist),
     }
     ts = escala.turnos(ag)
     nec = escala.necessarios(ag)
@@ -299,10 +300,23 @@ async def minha_escala(dias: int = 14, u: Usuario = Depends(usuario_atual)):
             d["meus_turnos"] = _meus_turnos(ag, u.id)
             d["meu_turno"] = d["meus_turnos"][0] if d["meus_turnos"] else None
             itens.append(d)
+        agora_ck = checklist.agora()
+        qp = (select(Agendamento).join(Atribuicao)
+              .where(Atribuicao.operador_id == u.id, Atribuicao.estado == "confirmada",
+                     Agendamento.fim <= agora_ck, Agendamento.fim >= agora_ck - timedelta(days=30))
+              .order_by(Agendamento.inicio))
+        pendentes = []
+        for ag in s.scalars(qp).unique():
+            st = checklist.status(ag, ag.checklist, agora_ck)
+            if st["estado"] in ("pendente", "atrasada"):
+                pendentes.append({"id": ag.id, "conexa_id": ag.conexa_id, "sala": ag.sala_nome,
+                                  "cliente": ag.cliente_nome, "inicio": ag.inicio.isoformat(),
+                                  "fim": ag.fim.isoformat(), "checklist": st})
         saidas = s.scalars(select(Saida).where(Saida.usuario_id == u.id, Saida.visto_em.is_(None))
                            .order_by(Saida.criado_em)).all()
         return {"agendamentos": itens, "saidas": [{"id": x.id, "texto": x.texto,
-                                                   "criado_em": x.criado_em.isoformat()} for x in saidas]}
+                                                   "criado_em": x.criado_em.isoformat()} for x in saidas],
+                "checklist_pendente": pendentes}
 
 
 @app.get("/api/escala-equipe")
@@ -320,9 +334,10 @@ async def escala_equipe(inicio: str | None = None, dias: int = 7, pessoa: int | 
         ags = escala.agendamentos_do_periodo(s, ini, ini + timedelta(days=dias), incluir_cancelados=True)
         por_pessoa: dict[int, list[dict]] = {}
         minutos: dict[int, int] = {}
-        sem_operador, trocar = [], []
+        sem_operador, trocar, pendentes = [], [], []
         for ag in ags:
             ts = {t.indice: t for t in escala.turnos(ag)}
+            st = checklist.status(ag, ag.checklist)
             base = {"agendamento_id": ag.id, "conexa_id": ag.conexa_id, "sala": ag.sala_nome,
                     "cliente": ag.cliente_nome, "cancelado": ag.cancelado}
             for at in ag.atribuicoes:
@@ -332,13 +347,19 @@ async def escala_equipe(inicio: str | None = None, dias: int = 7, pessoa: int | 
                 at_d = _atribuicao(at)
                 item = {**base, "inicio": t.inicio.isoformat(), "fim": t.fim.isoformat(), "turno": t.indice,
                         "total_turnos": t.total, "estado": at.estado, "ciente": at_d["ciente"],
-                        "aviso": at_d["aviso"], "imprevisto": at_d["imprevisto"]}
+                        "aviso": at_d["aviso"], "imprevisto": at_d["imprevisto"], "checklist": st}
                 por_pessoa.setdefault(at.operador_id, []).append(item)
                 if item["imprevisto"] and (pessoa is None or pessoa == at.operador_id):
                     trocar.append({**item, "operador": at.operador.nome, "operador_id": at.operador_id})
                 if at.estado == "confirmada" and not ag.cancelado:
                     minutos[at.operador_id] = minutos.get(at.operador_id, 0) + int(
                         (t.fim - t.inicio).total_seconds() // 60)
+            if st["estado"] in ("pendente", "atrasada"):
+                ops = sorted({at.operador.nome for at in ag.atribuicoes if at.estado == "confirmada"})
+                ids_ops = {at.operador_id for at in ag.atribuicoes if at.estado == "confirmada"}
+                if pessoa is None or pessoa in ids_ops:
+                    pendentes.append({**base, "inicio": ag.inicio.isoformat(), "fim": ag.fim.isoformat(),
+                                      "checklist": st, "operadores": ops})
             if not ag.cancelado:
                 nec = escala.necessarios(ag)
                 faltam = [t.indice for t in ts.values()
@@ -354,7 +375,72 @@ async def escala_equipe(inicio: str | None = None, dias: int = 7, pessoa: int | 
         return {"inicio": dia.isoformat(), "dias": dias,
                 "pessoas": [{"id": p.id, "nome": p.nome, "papel": p.papel, "nivel": p.nivel,
                              "minutos": minutos.get(p.id, 0), "itens": por_pessoa.get(p.id, [])} for p in pessoas],
-                "sem_operador": sem_operador if pessoa is None else [], "trocar": trocar}
+                "sem_operador": sem_operador if pessoa is None else [], "trocar": trocar,
+                "checklist_pendente": pendentes}
+
+
+# ------------------------------------------------------------------ gravação (tela completa + checklist)
+def _gravacao(s, ag_id: int, u: Usuario) -> Agendamento:
+    """Admins abrem qualquer gravação; o operador, só as em que está confirmado (a tela tem contatos)."""
+    ag = s.get(Agendamento, ag_id)
+    if ag and (u.papel == "chefe" or any(at.operador_id == u.id and at.estado == "confirmada"
+                                         for at in ag.atribuicoes)):
+        return ag
+    raise HTTPException(404, "Gravação não encontrada.")
+
+
+def _gravacao_dict(ag: Agendamento, u: Usuario) -> dict:
+    d = _agendamento(ag)
+    d["checklist"] = checklist.detalhe(ag, ag.checklist)
+    d["meus_turnos"] = _meus_turnos(ag, u.id)
+    d["email_envio"], d["email_lembrete"] = ajustes.ler("email_envio"), ajustes.ler("email_lembrete")
+    return d
+
+
+def _acao_checklist(ag_id: int, u: Usuario, fn) -> dict:
+    with sessao() as s:
+        ag = _gravacao(s, ag_id, u)
+        try:
+            fn(s, ag)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        s.flush()
+        return _gravacao_dict(ag, u)
+
+
+@app.get("/api/gravacoes/{ag_id}")
+async def ver_gravacao(ag_id: int, u: Usuario = Depends(usuario_atual)):
+    with sessao() as s:
+        return _gravacao_dict(_gravacao(s, ag_id, u), u)
+
+
+class Marca(BaseModel):
+    marcado: bool
+
+
+@app.put("/api/gravacoes/{ag_id}/checklist/{indice}")
+async def marcar_item(ag_id: int, indice: int, dados: Marca, u: Usuario = Depends(usuario_atual)):
+    return _acao_checklist(ag_id, u, lambda s, ag: checklist.marcar(s, ag, indice, dados.marcado, u))
+
+
+class Links(BaseModel):
+    storage: str = Field("", max_length=600)
+    drive: str = Field("", max_length=600)
+
+
+@app.put("/api/gravacoes/{ag_id}/links")
+async def gravar_links(ag_id: int, dados: Links, u: Usuario = Depends(usuario_atual)):
+    return _acao_checklist(ag_id, u, lambda s, ag: checklist.links(s, ag, dados.storage, dados.drive))
+
+
+@app.post("/api/gravacoes/{ag_id}/concluir")
+async def concluir_checklist(ag_id: int, u: Usuario = Depends(usuario_atual)):
+    return _acao_checklist(ag_id, u, lambda s, ag: checklist.concluir(s, ag, u))
+
+
+@app.post("/api/gravacoes/{ag_id}/reabrir")
+async def reabrir_checklist(ag_id: int, u: Usuario = Depends(so_chefe)):
+    return _acao_checklist(ag_id, u, lambda s, ag: checklist.reabrir(s, ag, u))
 
 
 @app.post("/api/minha-escala/saidas/{saida_id}/visto")
@@ -797,6 +883,16 @@ async def gravar_config(dados: dict, u: Usuario = Depends(so_chefe)):
         except ValueError:
             raise HTTPException(400, "Equilíbrio na semana: 0 (desliga) ou entre 1 e 60 horas.")
         dados["equilibrio_semana_horas"] = f"{eq:g}"
+    if "checklist_itens" in dados:
+        v = dados["checklist_itens"]
+        linhas = v if isinstance(v, list) else str(v).splitlines()
+        itens = [str(x).strip() for x in linhas if str(x).strip()]
+        if not itens or len(itens) > 60 or any(len(x) > 400 for x in itens):
+            raise HTTPException(400, "Checklist: de 1 a 60 itens, um por linha (até 400 caracteres cada).")
+        dados["checklist_itens"] = itens
+    for k in ("email_envio", "email_lembrete"):
+        if k in dados and len(str(dados[k])) > 4000:
+            raise HTTPException(400, "Texto de e-mail muito longo (até 4000 caracteres).")
     for k in ("sync_intervalo_min", "sync_dias", "folga_antes_min", "folga_depois_min", "turno_passagem_min"):
         if k in dados:
             try:

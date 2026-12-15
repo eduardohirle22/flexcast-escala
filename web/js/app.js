@@ -160,13 +160,135 @@ function navegar() {
   if (!eu) return;
   const lista = rotas();
   let atual = (location.hash.match(/^#\/(\w+)/) || [])[1];
+  const gravacao = (location.hash.match(/^#\/gravacao\/(\d+)/) || [])[1];
+  if (gravacao) atual = eu.papel === 'chefe' ? 'agenda' : 'minha';
   if (!lista.some(([k]) => k === atual)) atual = lista[0][0];
   const curto = { agenda: 'Agenda', escalas: 'Escalas', minha: 'Minha', disponibilidade: 'Horários', equipe: 'Equipe', config: 'Ajustes' };
   document.getElementById('tabs').innerHTML = lista.map(([k, n]) =>
     `<a href="#/${k}" class="${k === atual ? 'on' : ''}" title="${n}"><span class="l">${n}</span><span class="c">${curto[k] || n}</span></a>`).join('');
+  if (gravacao) return telaGravacao(+gravacao);
   ({ agenda: telaAgenda, escalas: telaEscalas, minha: telaMinha, disponibilidade: telaDisponibilidade, equipe: telaEquipe, config: telaConfig })[atual]();
 }
 window.addEventListener('hashchange', navegar);
+
+// ------------------------------------------------------------ GRAVAÇÃO (tela completa + checklist)
+function chipChecklist(st) {
+  if (!st || st.estado === 'nao_se_aplica') return '';
+  const n = `${st.feitos}/${st.total}`;
+  return ({
+    a_fazer: `<span class="chip">checklist ${n}</span>`,
+    andamento: `<span class="chip">checklist ${n}</span>`,
+    pendente: `<span class="chip y">checklist pendente · ${n}</span>`,
+    atrasada: `<span class="chip r">checklist atrasado · ${n}</span>`,
+    concluida: '<span class="chip g">checklist concluído</span>',
+  })[st.estado] || '';
+}
+
+const PASSOS_GRAVACAO = [
+  'Organizar o estúdio com as informações do grupo de WhatsApp (imagem para a TV, cadeiras, microfones e cores dos RGB).',
+  'Fazer a captação e, se pedido, a transmissão do cliente.',
+  'Colocar os arquivos da gravação no storage.',
+  'Enviar ao cliente os arquivos brutos no Drive e compartilhar com os e-mails solicitados.',
+  'Enviar ao cliente o e-mail de confirmação do envio.',
+  'Apagar os arquivos do disco D (máquina da gravação) para que fiquem só no storage.',
+];
+
+async function copiar(texto) {
+  try { await navigator.clipboard.writeText(texto); }
+  catch {
+    const ta = Object.assign(document.createElement('textarea'), { value: texto });
+    document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
+  }
+  toast('Copiado.');
+}
+
+async function telaGravacao(id) {
+  $app.innerHTML = '<p class="muted">Carregando…</p>';
+  const g = await tentar(() => api('GET', `/api/gravacoes/${id}`));
+  if (g) desenharGravacao(g);
+}
+
+function desenharGravacao(g) {
+  const ck = g.checklist, aplica = ck.estado !== 'nao_se_aplica', fechado = ck.estado === 'concluida';
+  const admin = eu.papel === 'chefe';
+  const voltar = admin ? `#/agenda?data=${g.inicio.slice(0, 10)}` : '#/minha';
+  const ops = g.atribuicoes.filter(t => t.estado === 'confirmada')
+    .map(t => esc(t.operador) + (g.turnos.length > 1 ? ` (turno ${t.turno})` : ''));
+  const pronto = ck.feitos === ck.total && ck.link_storage && ck.link_drive;
+  const pct = ck.total ? Math.round(100 * ck.feitos / ck.total) : 0;
+  $app.innerHTML = `
+    <a class="voltar" href="${voltar}">← Voltar</a>
+    <h1 class="gravacao-tit">${esc(g.cliente || '(cliente não informado)')}</h1>
+    <p class="sync">${esc(dataLonga(g.inicio))} · <b>${hm(g.inicio)}–${hm(g.fim)}</b> · ${esc(g.sala || 'Sem sala')}</p>
+    <div class="chips">
+      ${g.cancelado ? '<span class="chip r">Cancelada</span>' : ''}
+      ${g.tipo ? `<span class="chip">${esc(g.tipo)}</span>` : ''}
+      ${g.pessoas ? `<span class="chip">Pessoas: ${esc(g.pessoas)}</span>` : ''}
+      <span class="chip ${g.nivel_exigido > 1 ? 'y' : ''}">exige N${g.nivel_exigido}</span>
+      ${ops.length ? `<span class="chip">Operador: ${ops.join(', ')}</span>` : ''}
+      ${chipChecklist(ck)}
+    </div>
+    ${g.nota_chefe ? `<div class="det" style="color:var(--yellow)">Admin: ${esc(g.nota_chefe)}</div>` : ''}
+    ${descricaoHtml(g)}
+    ${aplica ? `
+    <div class="gravacao-grid">
+      <div>
+        <section class="card painel">
+          <div class="painel-top"><h2>Checklist</h2><span class="sp"></span><b class="rp-num">${ck.feitos}/${ck.total}</b></div>
+          <span class="bar"><i style="width:${pct}%"></i></span>
+          <ul class="checklist">${ck.itens.map((it, i) => `
+            <li class="${it.marcado ? 'feito' : ''}"><label>
+              <input type="checkbox" data-item="${i}" ${it.marcado ? 'checked' : ''} ${fechado ? 'disabled' : ''}>
+              <span>${esc(it.texto)}${it.marcado && it.por ? `<small>${esc(it.por)} · ${esc(diaCurto(it.em))} ${esc(it.em.slice(11, 16))}</small>` : ''}</span>
+            </label></li>`).join('')}</ul>
+        </section>
+        <section class="card painel">
+          <h2>Links do material</h2>
+          <div class="field"><label>Link do storage</label>
+            <input name="storage" type="url" style="width:100%" placeholder="https://…" value="${esc(ck.link_storage)}" ${fechado ? 'disabled' : ''}></div>
+          <div class="field"><label>Link do Drive (enviado ao cliente)</label>
+            <input name="drive" type="url" style="width:100%" placeholder="https://drive.google.com/…" value="${esc(ck.link_drive)}" ${fechado ? 'disabled' : ''}></div>
+          ${ck.link_storage || ck.link_drive ? `<p class="small">${ck.link_storage ? `<a href="${esc(ck.link_storage)}" target="_blank" rel="noopener">Abrir storage</a>` : ''}
+            ${ck.link_drive ? ` · <a href="${esc(ck.link_drive)}" target="_blank" rel="noopener">Abrir Drive</a>` : ''}</p>` : ''}
+          ${fechado ? '' : '<div class="row"><span class="grow"></span><button class="btn ghost sm" id="salvar-links">Salvar links</button></div>'}
+        </section>
+        <section class="card painel concluir">
+          ${fechado ? `<p><b>✓ Concluído</b> por ${esc(ck.concluido_por)} em ${esc(dataLonga(ck.concluido_em).toLowerCase())} às ${hm(ck.concluido_em)}.</p>
+            ${admin ? '<button class="btn ghost sm" id="reabrir">Reabrir checklist</button>' : ''}`
+          : `<p class="small muted">${pronto ? 'Tudo pronto. Ao concluir, os admins veem a gravação como concluída.'
+            : 'Para concluir: marque todos os itens e preencha o link do storage e o do Drive.'}</p>
+            <button class="btn" id="concluir" ${pronto ? '' : 'disabled'}>Concluir checklist</button>`}
+        </section>
+      </div>
+      <aside>
+        <section class="card painel">
+          <h2>O que fazer</h2>
+          <ol class="passos">${PASSOS_GRAVACAO.map(p => `<li>${esc(p)}</li>`).join('')}</ol>
+          <p class="small muted">Ao concluir, coloque o link do storage e o link do Drive acima.</p>
+        </section>
+        <section class="card painel">
+          <h2>E-mail para o cliente</h2>
+          <div class="email-modelo"><b>Envio</b><p>${esc(g.email_envio)}</p><button class="btn ghost sm" data-copiar="envio">Copiar e-mail de envio</button></div>
+          <div class="email-modelo"><b>Lembrete</b><p>${esc(g.email_lembrete)}</p><button class="btn ghost sm" data-copiar="lembrete">Copiar lembrete</button></div>
+        </section>
+      </aside>
+    </div>` : '<div class="note">Esta gravação não tem checklist (cancelada, só espaço ou bloqueio).</div>'}`;
+  const acao = async (metodo, url, corpo) => {
+    const r = await tentar(() => api(metodo, `/api/gravacoes/${g.id}${url}`, corpo));
+    if (r) desenharGravacao(r); else telaGravacao(g.id);
+    return r;
+  };
+  $app.querySelectorAll('[data-item]').forEach(c => c.onchange = () =>
+    acao('PUT', `/checklist/${c.dataset.item}`, { marcado: c.checked }));
+  const links = () => ({ storage: $app.querySelector('[name=storage]').value.trim(), drive: $app.querySelector('[name=drive]').value.trim() });
+  $app.querySelector('#salvar-links')?.addEventListener('click', async () => { if (await acao('PUT', '/links', links())) toast('Links salvos.'); });
+  $app.querySelectorAll('[name=storage],[name=drive]').forEach(i => i.onchange = () => acao('PUT', '/links', links()));
+  $app.querySelector('#concluir')?.addEventListener('click', async () => { if (await acao('POST', '/concluir')) toast('Checklist concluído.'); });
+  $app.querySelector('#reabrir')?.addEventListener('click', async () => {
+    if (confirm('Reabrir o checklist desta gravação?')) acao('POST', '/reabrir');
+  });
+  $app.querySelectorAll('[data-copiar]').forEach(b => b.onclick = () => copiar(b.dataset.copiar === 'envio' ? g.email_envio : g.email_lembrete));
+}
 
 // ------------------------------------------------------------ AGENDA (chefe)
 let diaAgenda = hojeISO();
@@ -270,6 +392,8 @@ async function telaEscalas() {
         : i.estado !== 'confirmada' ? '<span class="chip">sugerida</span>'
         : i.aviso ? '<span class="chip y">mudou · aguardando ciente</span>'
         : i.ciente ? '<span class="chip g">ciente</span>' : '<span class="chip">aguardando ciente</span>'}</td>
+      <td>${chipChecklist(i.checklist) || '<span class="muted">—</span>'}</td>
+      <td><a class="btn ghost sm" href="#/gravacao/${i.agendamento_id}">Abrir</a></td>
     </tr>`;
   $app.innerHTML = `
     <div class="toolbar">
@@ -299,6 +423,14 @@ async function telaEscalas() {
         <td>${x.total_turnos > 1 ? `<span class="chip y">turno ${x.turnos_faltando.join(', ')}</span>` : ''}
           <a class="btn ghost sm" href="#/agenda?data=${x.inicio.slice(0, 10)}">Abrir na agenda</a></td></tr>`).join('')}
       </tbody></table></div></div>` : ''}
+    ${(d.checklist_pendente || []).length ? `<div class="card falta painel">
+      <h2>Checklist pendente <span class="chip y">${d.checklist_pendente.length}</span></h2>
+      <p class="small muted">Gravações que já acabaram e ainda não tiveram o checklist concluído (com os links do material).</p>
+      <div class="tablewrap"><table><tbody>${d.checklist_pendente.map(x => `<tr>
+        <td class="quando"><b>${esc(diaCurto(x.inicio))}</b></td><td class="mono">${hm(x.inicio)}–${hm(x.fim)}</td>
+        <td>${esc(x.sala || '—')}</td><td class="cli">${esc(x.operadores.join(', ') || 'sem operador')} · ${esc(x.cliente || '—')}</td>
+        <td>${chipChecklist(x.checklist)} <a class="btn ghost sm" href="#/gravacao/${x.agendamento_id}">Abrir</a></td></tr>`).join('')}
+      </tbody></table></div></div>` : ''}
     <div class="resumo-equipe">${d.pessoas.map(p => `
       <a class="resumo-pessoa" href="#pessoa-${p.id}">
         <span class="avatar sm">${esc(iniciais(p.nome))}</span>
@@ -313,7 +445,7 @@ async function telaEscalas() {
           <h2>${esc(p.nome)}</h2><span class="muted small">Nível ${p.nivel}${p.papel === 'chefe' ? ' · admin' : ''}</span>
           <span class="sp"></span><b class="rp-num">${horas(p.minutos)}</b></div>
         ${p.itens.length ? `<div class="tablewrap"><table>
-          <thead><tr><th>Dia</th><th>Horário</th><th>Estúdio</th><th>Cliente</th><th>Situação</th></tr></thead>
+          <thead><tr><th>Dia</th><th>Horário</th><th>Estúdio</th><th>Cliente</th><th>Situação</th><th>Checklist</th><th></th></tr></thead>
           <tbody>${p.itens.map(linha).join('')}</tbody></table></div>`
         : '<p class="vazio-linha">Nenhuma gravação no período.</p>'}
       </section>`).join('')}`;
@@ -368,6 +500,8 @@ function cardAgendamento(a) {
       <span class="chip">${a.origem === 'conexa' ? 'Conexa #' + a.conexa_id : 'lançada à mão'}</span>
       ${falta ? '<span class="chip y">falta operador</span>' : ''}
       ${sug ? '<span class="chip">sugestão — confirmar</span>' : ''}
+      ${chipChecklist(a.checklist)}
+      <a class="btn ghost sm" href="#/gravacao/${a.id}">Abrir gravação</a>
     </div>
     ${semOp ? `<div class="row"><span class="small muted">A descrição da reserva dispensa operador.</span>
       <button class="btn ghost sm" data-forcar="1">Precisa de operador</button></div>` : ''}
@@ -475,7 +609,13 @@ async function telaMinha() {
   const porDia = {};
   d.agendamentos.forEach(a => (porDia[a.inicio.slice(0, 10)] ||= []).push(a));
   $app.innerHTML = `<h1>Minha escala</h1>
-    <p class="muted small">Gravações confirmadas para você nas próximas 3 semanas. Toque em “Estou ciente” para avisar o admin que viu.</p>
+    <p class="muted small">Gravações confirmadas para você nas próximas 3 semanas. Toque numa gravação para ver tudo e preencher o checklist; “Estou ciente” avisa o admin que você viu.</p>
+    ${(d.checklist_pendente || []).length ? `<div class="card falta painel">
+      <h2>Checklist pendente <span class="chip y">${d.checklist_pendente.length}</span></h2>
+      <p class="small muted">Gravações suas que já acabaram e ainda não tiveram o checklist concluído.</p>
+      ${d.checklist_pendente.map(x => `<a class="pendente-linha" href="#/gravacao/${x.id}">
+        <b>${esc(diaCurto(x.inicio))} ${hm(x.inicio)}–${hm(x.fim)}</b> <span>${esc(x.sala)} · ${esc(x.cliente || '—')}</span>
+        ${chipChecklist(x.checklist)}</a>`).join('')}</div>` : ''}
     ${(d.saidas || []).map(x => `<div class="aviso-mudanca saida"><b>Saiu da escala</b> ${esc(x.texto)}
       <button class="btn sm" data-saida="${x.id}">Entendi</button></div>`).join('')}
     ${Object.keys(porDia).length ? Object.entries(porDia).map(([dia, ags]) => `
@@ -483,7 +623,7 @@ async function telaMinha() {
       ${ags.map(a => {
         const minha = a.atribuicoes.find(t => t.operador_id === eu.id);
         const colegas = a.atribuicoes.filter(t => t.operador_id !== eu.id).map(t => t.operador);
-        return `<div class="card ${a.cancelado ? 'cancel' : 'ok'}">
+        return `<div class="card clicavel ${a.cancelado ? 'cancel' : 'ok'}" data-abrir="${a.id}">
           <div class="card-top"><span class="hora">${hm(a.inicio)}–${hm(a.fim)}</span><span class="sala">${esc(a.sala)}</span>
             <span class="cliente grow">${esc(a.cliente)}</span></div>
           <div class="chips">
@@ -491,6 +631,7 @@ async function telaMinha() {
             ${a.tipo ? `<span class="chip">${esc(a.tipo)}</span>` : ''}
             ${a.pessoas ? `<span class="chip">Pessoas: ${esc(a.pessoas)}</span>` : ''}
             ${colegas.length && !a.meu_turno ? `<span class="chip">com ${esc(colegas.join(', '))}</span>` : ''}
+            ${chipChecklist(a.checklist)}
           </div>
           ${a.meu_aviso ? `<div class="aviso-mudanca"><b>${a.cancelado ? 'Cancelada' : 'Mudou'}</b> ${esc(a.meu_aviso)}</div>` : ''}
           ${minha && minha.imprevisto ? `<div class="aviso-mudanca imprevisto"><b>Imprevisto</b> Você marcou ${esc(minha.imprevisto)}. O admin foi avisado; até ele trocar, a gravação continua com você.</div>` : ''}
@@ -503,7 +644,8 @@ async function telaMinha() {
           ${descricaoHtml(a)}
           <div class="row" style="margin-top:10px">${minha && minha.ciente
             ? '<span class="chip g">✓ ciente</span>'
-            : `<button class="btn sm" data-ciente="${a.id}">${a.cancelado ? 'Entendi, está cancelada' : 'Estou ciente'}</button>`}</div>
+            : `<button class="btn sm" data-ciente="${a.id}">${a.cancelado ? 'Entendi, está cancelada' : 'Estou ciente'}</button>`}
+            ${a.cancelado ? '' : `<a class="btn ghost sm" href="#/gravacao/${a.id}">Abrir gravação e checklist</a>`}</div>
         </div>`;
       }).join('')}`).join('') : '<div class="vazio">Nenhuma gravação confirmada para você ainda.</div>'}`;
   $app.querySelectorAll('[data-saida]').forEach(b => b.onclick = async () => {
@@ -511,6 +653,11 @@ async function telaMinha() {
   });
   $app.querySelectorAll('[data-ciente]').forEach(b => b.onclick = async () => {
     if (await tentar(() => api('POST', '/api/minha-escala/ciente', { agendamento_id: +b.dataset.ciente }))) telaMinha();
+  });
+  // tocar no cartão (fora de botões e links) abre a gravação inteira
+  $app.querySelectorAll('[data-abrir]').forEach(c => c.onclick = e => {
+    if (e.target.closest('a, button, input, select, textarea') || getSelection().toString()) return;
+    if (!c.classList.contains('cancel')) location.hash = `#/gravacao/${c.dataset.abrir}`;
   });
 }
 
@@ -870,6 +1017,14 @@ async function telaConfig() {
         <input name="palavras_bloqueio" style="width:100%" value="${esc(c.palavras_bloqueio)}"></div>
       <div class="field"><label>Nível mínimo por palavra no tipo/sala (JSON) — ex.: {"live": 2, "transmiss": 2}</label>
         <textarea name="niveis_por_tipo" rows="3" style="width:100%">${esc(c.niveis_por_tipo)}</textarea></div>
+      <h3>Checklist da gravação</h3>
+      <div class="field"><label>Itens do checklist (um por linha)</label>
+        <textarea name="checklist_itens" rows="12" style="width:100%">${esc((() => { try { return JSON.parse(c.checklist_itens || '[]').join('\n'); } catch { return ''; } })())}</textarea></div>
+      <p class="small muted">Mudar a lista vale para as próximas gravações; checklist já começado mantém os itens que tinha.</p>
+      <div class="field"><label>E-mail de envio do material (botão “Copiar e-mail” na gravação)</label>
+        <textarea name="email_envio" rows="4" style="width:100%">${esc(c.email_envio)}</textarea></div>
+      <div class="field"><label>E-mail de lembrete</label>
+        <textarea name="email_lembrete" rows="4" style="width:100%">${esc(c.email_lembrete)}</textarea></div>
       <div class="row"><span class="grow"></span><button class="btn">Salvar</button></div>
     </form>
     </div>

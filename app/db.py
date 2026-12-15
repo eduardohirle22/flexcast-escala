@@ -102,6 +102,8 @@ class Agendamento(Base):
 
     atribuicoes: Mapped[list["Atribuicao"]] = relationship(
         back_populates="agendamento", cascade="all, delete-orphan", lazy="selectin")
+    checklist: Mapped["Checklist | None"] = relationship(cascade="all, delete-orphan", lazy="selectin",
+                                                         uselist=False)
 
 
 class Atribuicao(Base):
@@ -173,6 +175,20 @@ def _registra_visto(sessao_, _ctx, _inst):
     for obj in list(sessao_.new) + list(sessao_.dirty):
         if isinstance(obj, Atribuicao) and obj.estado == "confirmada" and not obj.visto and obj.agendamento:
             obj.visto = foto_reserva(obj.agendamento)
+
+
+class Checklist(Base):
+    """Checklist do trabalho de uma gravação (um por gravação, preenchido pelos operadores escalados).
+    Os links (storage/Drive) são do cliente: só admins e o operador escalado veem; nunca em log/histórico."""
+    __tablename__ = "checklists"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    agendamento_id: Mapped[int] = mapped_column(ForeignKey("agendamentos.id", ondelete="CASCADE"), unique=True)
+    itens: Mapped[str] = mapped_column(Text, default="[]")  # JSON: cópia dos itens de Configurações
+    marcas: Mapped[str] = mapped_column(Text, default="{}")  # JSON: {"índice": {"por", "por_id", "em"}}
+    link_storage: Mapped[str] = mapped_column(String(500), default="")
+    link_drive: Mapped[str] = mapped_column(String(500), default="")
+    concluido_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    concluido_por: Mapped[str] = mapped_column(String(120), default="")
 
 
 class Historico(Base):

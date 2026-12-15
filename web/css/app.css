@@ -458,3 +458,25 @@ td.fila .btn.sm { padding: 2px 8px; }
 .niveis-ajuda li b { color: var(--text-muted); font-weight: 600; }
 .niveis-ajuda li.atual { color: var(--text-body); border-left-color: var(--green); background: rgba(33,161,121,.08); }
 .niveis-ajuda li.atual b { color: var(--ink-900); }
+
+/* tela da gravação + checklist */
+.voltar { display: inline-block; margin-bottom: 10px; color: var(--text-secondary); text-decoration: none; font-size: 13px; }
+.voltar:hover { color: var(--green); }
+.gravacao-tit { margin-bottom: 4px; }
+.gravacao-grid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 20px; align-items: start; margin-top: 16px; }
+.checklist { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 2px; }
+.checklist li label { display: flex; gap: 10px; align-items: flex-start; padding: 9px 8px; border-radius: 6px; cursor: pointer; line-height: 1.45; }
+.checklist li label:hover { background: var(--surface-3); }
+.checklist input[type=checkbox] { width: 18px; height: 18px; margin-top: 1px; flex: none; accent-color: var(--green); }
+.checklist li.feito span { color: var(--text-secondary); }
+.checklist small { display: block; color: var(--text-muted); font-size: 11px; margin-top: 2px; }
+.passos { margin: 8px 0; padding-left: 20px; display: grid; gap: 6px; font-size: 13px; line-height: 1.45; }
+.email-modelo { border-top: 1px solid var(--border-1, rgba(255,255,255,.08)); padding: 10px 0; }
+.email-modelo p { font-size: 13px; line-height: 1.5; color: var(--text-secondary); margin: 6px 0 8px; white-space: pre-wrap; }
+.concluir { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.concluir p { margin: 0; }
+.card.clicavel { cursor: pointer; }
+.card.clicavel:hover { border-color: rgba(33,161,121,.45); }
+.pendente-linha { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 8px 0; color: inherit; text-decoration: none; border-top: 1px solid rgba(255,255,255,.06); }
+.pendente-linha:hover b { color: var(--green); }
+@media (max-width: 900px) { .gravacao-grid { grid-template-columns: 1fr; } }

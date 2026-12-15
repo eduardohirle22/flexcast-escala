@@ -30,6 +30,32 @@ PADROES: dict[str, str] = {
     "turno_passagem_min": "15",
     # quem já tem essas horas a mais na semana que o colega disponível com menos horas passa a vez (0 desliga)
     "equilibrio_semana_horas": "4",
+    # checklist do trabalho em cada gravação (copiado para a gravação na primeira marcação)
+    "checklist_itens": json.dumps([
+        "Confirmar data e horário (via Conexa)",
+        "Confirmar briefing (via WhatsApp)",
+        "Organizar o estúdio baseado nas informações passadas no grupo de WhatsApp (imagem para a TV, quantidade "
+        "de cadeiras e microfones e cores dos RGB). Em caso de dúvidas, consulte a recepcionista",
+        "Perguntar se o cliente deseja água, cappuccino ou café",
+        "Configurar vMix (Recorder e Multicoder)",
+        "Ajustar microfones",
+        "Fazer uma gravação teste",
+        "Testar áudio e retorno",
+        "Iniciar gravação ou transmissão",
+        "Salvar arquivo da gravação no Storage com o nome do cliente no Conexa (nas pastas designadas)",
+        "Colocar o arquivo no Drive, enviar para o cliente (compartilhar com os e-mails solicitados) e enviar o "
+        "e-mail de confirmação",
+        "Adicionar link do storage/drive",
+        "Apagar do disco D da máquina em que a gravação foi realizada ou do SSD (Studio Flex)",
+        "Enviar o link do drive aqui na demanda",
+    ], ensure_ascii=False),
+    # modelos de e-mail para o cliente (botão "Copiar e-mail" na tela da gravação)
+    "email_envio": ("Segue link de envio do material produzido na FlexCast. Lembramos que os arquivos ficarão "
+                    "disponíveis por 15 dias nesta pasta. Recomendamos o download imediato. Qualquer dúvida, "
+                    "estamos à disposição."),
+    "email_lembrete": ("Relembro-vos do link de envio do material produzido na FlexCast. Lembramos que os arquivos "
+                       "ficarão disponíveis por 15 dias nesta pasta. Recomendamos o download imediato. Qualquer "
+                       "dúvida, estamos à disposição."),
 }
 
 
@@ -76,7 +102,7 @@ def gravar(dados: dict):
         for k, v in dados.items():
             if k not in PADROES:
                 continue
-            if k == "niveis_por_tipo" and not isinstance(v, str):
+            if k in ("niveis_por_tipo", "checklist_itens") and not isinstance(v, str):
                 v = json.dumps(v)
             a = s.get(Ajuste, k)
             if a:
